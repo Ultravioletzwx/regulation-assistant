@@ -1,0 +1,104 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-12T06:29:57.296734+00:00",
+  "title": "Design System: 法规研析",
+  "extensions": {
+    "shadows": [
+      {
+        "name": "drawer",
+        "value": "-12px 0 36px #1723351c",
+        "purpose": "右侧面板与正文分层"
+      },
+      {
+        "name": "feedback",
+        "value": "0 8px 30px #17233524",
+        "purpose": "临时保存反馈"
+      }
+    ],
+    "motion": [
+      {
+        "name": "control",
+        "value": "background .15s, color .15s",
+        "purpose": "控件状态反馈；遵循reduced-motion"
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "compact",
+        "value": "1150px"
+      },
+      {
+        "name": "small",
+        "value": "760px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "主按钮",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "从已落地A版提取",
+      "html": "<button class=\"ds-primary\">确认解读</button>",
+      "css": ".ds-primary{font:13px \"Microsoft YaHei\",sans-serif;color:var(--paper);background:var(--accent);border:1px solid var(--accent);border-radius:6px;padding:10px 15px;cursor:pointer}.ds-primary:hover{filter:brightness(.94)}.ds-primary:focus-visible{outline:2px solid var(--accent);outline-offset:4px}.ds-primary:disabled{opacity:.6;cursor:default}"
+    },
+    {
+      "name": "次按钮",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "从已落地A版提取",
+      "html": "<button class=\"ds-secondary\">提出疑问</button>",
+      "css": ".ds-secondary{font:13px \"Microsoft YaHei\",sans-serif;color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:6px;padding:10px 15px;cursor:pointer}.ds-secondary:hover{background:var(--ground)}.ds-secondary:focus-visible{outline:2px solid var(--accent);outline-offset:4px}"
+    },
+    {
+      "name": "输入框",
+      "kind": "input",
+      "description": "从已落地A版提取",
+      "html": "<input class=\"ds-input\" placeholder=\"补充说明（选填）\" aria-label=\"补充说明\">",
+      "css": ".ds-input{font:13px \"Microsoft YaHei\",sans-serif;color:var(--ink);background:var(--paper);border:1px solid #c8d2df;border-radius:6px;padding:10px 12px}.ds-input:focus-visible{outline:2px solid var(--accent);outline-offset:4px}"
+    },
+    {
+      "name": "工程目录",
+      "kind": "nav",
+      "description": "从已落地A版提取",
+      "html": "<button class=\"ds-nav\" aria-current=\"page\">壁障与碰撞条件 <small>12</small></button>",
+      "css": ".ds-nav{display:flex;gap:24px;align-items:center;justify-content:space-between;font:13px \"Microsoft YaHei\",sans-serif;color:var(--accent);background:var(--paper);border:0;border-radius:6px;padding:10px 12px;cursor:pointer}.ds-nav:hover{background:var(--soft)}.ds-nav:focus-visible{outline:2px solid var(--accent);outline-offset:4px}.ds-nav small{font-size:11px}"
+    },
+    {
+      "name": "分类标签",
+      "kind": "chip",
+      "description": "从已落地A版提取",
+      "html": "<span class=\"ds-tag\">技术变化</span>",
+      "css": ".ds-tag{display:inline-flex;font:11px \"Microsoft YaHei\",sans-serif;color:#335ca5;background:var(--soft);border-radius:4px;padding:4px 8px}"
+    },
+    {
+      "name": "阅读区域",
+      "kind": "card",
+      "refersTo": "reading-surface",
+      "description": "从已落地A版提取",
+      "html": "<article class=\"ds-reading\"><h3>工程关注</h3><p>结合新旧原文核对当前工程要求。</p></article>",
+      "css": ".ds-reading{font:14px/1.9 \"Microsoft YaHei\",sans-serif;background:var(--paper);color:var(--ink);border-radius:10px;padding:24px 28px}.ds-reading h3{font-size:15px;margin:0 0 11px}.ds-reading p{margin:0}"
+    }
+  ],
+  "narrative": {
+    "northStar": "研读工作台",
+    "overview": "浅石墨目录、冷白正文、蓝色操作强调。状态、动作和保存反馈处于相近视野。",
+    "keyCharacteristics": [
+      "固定目录与精简项目栏。",
+      "正文优先，原文按需展开并跨事项保留。",
+      "数值、单位、公差有明确的新旧对照。",
+      "审核状态使用文字与图标共同表达。"
+    ],
+    "rules": [],
+    "dos": [
+      "Do 使详情、列表、进度和疑问数量由同一份提交结果驱动。",
+      "Do 保留旧记录、原件和真实时间，缺失的信息明确说明。",
+      "Do 用新旧参数对照辅助阅读，并保留原文依据。"
+    ],
+    "donts": [
+      "Don't 将AI待核对视为人工疑问或因确认而移除证据缺口。",
+      "Don't 增加第二套并列的条款审核入口。",
+      "Don't 用样稿演示状态替代正式数据。"
+    ]
+  }
+}

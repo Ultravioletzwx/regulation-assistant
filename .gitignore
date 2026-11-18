@@ -1,0 +1,26 @@
+# Local working materials and generated presentation/browser artifacts
+/.ppt-build/
+/.playwright-mcp/
+/Codex_法规AI交接包/
+/交付成果/
+
+# Credentials, runtime data, dependencies and generated builds
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+.venv/
+node_modules/
+__pycache__/
+.pytest_cache/
+*.pyc
+*.log
+regulation-assistant/data/
+regulation-assistant/frontend/dist/
+regulation-assistant/docs/design-previews/**/state/
+
+# OS and editor state
+Thumbs.db
+.DS_Store
+.idea/

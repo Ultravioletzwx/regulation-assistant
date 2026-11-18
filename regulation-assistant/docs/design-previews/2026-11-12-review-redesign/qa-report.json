@@ -1,0 +1,26 @@
+{
+  "scope": "static prototype only",
+  "sizes": [
+    "1440x960",
+    "1536x980",
+    "390x844"
+  ],
+  "checked": [
+    "A/B layout switch",
+    "saving indicator",
+    "saved confirmation and progress",
+    "disabled repeated confirmation",
+    "question reason and optional note",
+    "question list and count",
+    "failure preserves original status and allows retry",
+    "real source page image"
+  ],
+  "browser_errors": 0,
+  "writes_to_formal_application": 0,
+  "screenshots": [
+    "overview-a.png",
+    "overview-b.png",
+    "detail-a.png",
+    "question-panel.png"
+  ]
+}
