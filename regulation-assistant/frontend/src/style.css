@@ -2032,3 +2032,48 @@ dialog:not([open]) {
   white-space: pre-line;
   line-height: 1.9;
 }
+.reanalysis-section {
+  margin: 30px 0;
+  padding: 24px 0;
+  border-top: 1px solid var(--line, #e3e8ee);
+  border-bottom: 1px solid var(--line, #e3e8ee);
+  scroll-margin-top: 84px;
+}
+.reanalysis-heading, .reanalysis-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+}
+.reanalysis-heading h2 { display: flex; align-items: center; gap: 9px; margin: 0; }
+.reanalysis-heading p, .reanalysis-status small, .proposal-decision p {
+  font-size: 13px; color: #5c697d; line-height: 1.7;
+}
+.reanalysis-heading p { margin-bottom: 0; }
+.reanalysis-heading button { flex-shrink: 0; }
+.reanalysis-status { margin: 22px 0 12px; font-size: 14px; }
+.reanalysis-answer { line-height: 1.85; }
+.proposal-comparison { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin: 18px 0; }
+.proposal-comparison > div { padding-left: 16px; border-left: 3px solid #e3e8ee; min-width: 0; }
+.proposal-comparison > div + div { border-color: #2859ca; }
+.proposal-comparison h3 { font-size: 14px; margin: 0 0 9px; }
+.proposal-comparison p { font-size: 15px; line-height: 1.8; margin: 0; overflow-wrap: anywhere; }
+.proposal-decision { margin-top: 20px; }
+.proposal-decision > div { display: flex; gap: 10px; flex-wrap: wrap; }
+.reanalysis-section blockquote { margin: 16px 0; padding: 8px 0 8px 16px; border-left: 2px solid #d8e0ed; }
+.reanalysis-section blockquote p { font-size: 14px; line-height: 1.8; }
+.reanalysis-section blockquote button { white-space: normal; text-align: left; overflow-wrap: anywhere; }
+@media (max-width: 760px) {
+  .reanalysis-heading, .reanalysis-status { align-items: flex-start; flex-direction: column; gap: 10px; }
+  .proposal-comparison { grid-template-columns: 1fr; gap: 18px; }
+  .proposal-decision > div { flex-direction: column; }
+}
+.presentation-export fieldset { border: 0; padding: 0; margin: 0 0 24px; }
+.presentation-export legend { font-weight: 700; margin-bottom: 16px; }
+.export-choice { display: flex; align-items: flex-start; gap: 11px; margin: 16px 0; line-height: 1.7; cursor: pointer; }
+.export-choice input { margin-top: 7px; width: 16px; height: 16px; flex: 0 0 16px; accent-color: #2859ca; }
+.export-choice small { display: block; color: #5c697d; font-size: 12px; margin-top: 4px; }
+.export-items { max-height: 350px; overflow: auto; padding-right: 8px; }
+.export-summary { margin: 24px 0; padding-top: 16px; border-top: 1px solid #e3e8ee; }
+.export-summary h3 { font-size: 15px; }
+.export-summary p { font-size: 14px; line-height: 1.85; color: #5c697d; }

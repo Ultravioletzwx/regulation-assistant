@@ -28,6 +28,11 @@ from .exports import export
 from .model import INCOMPLETE, enhance
 from .interpretation import build_corpus, configuration, regenerate_overview, run_interpretation
 from .review import ConclusionReview, QuestionUpdate, apply_review, apply_question, prepare_review_state
+from .effective import effective_conclusion
+from .reanalysis import ReanalysisStart, ReanalysisDecision, start_reanalysis, decide_reanalysis
+from .reanalysis_service import run_reanalysis
+from .interpretation_exports import PresentationRequest, export_presentation, TEMPLATE
+from .corpus_evidence import prepare_corpus_evidence
 
 ROOT = Path(__file__).resolve().parents[1]
 load_dotenv(ROOT / ".env")
@@ -84,6 +89,14 @@ async def lifespan(_app):
                 if task.get("interpretation", {}).get("summary_refresh_status") == "running":
                     task["interpretation"].update(summary_refresh_status="outdated", summary_needs_refresh=True)
                     save(database, task)
+                interrupted = False
+                for job in task.get("interpretation", {}).get("reanalyses", []):
+                    if job.get("status") == "running":
+                        job.update(status="failed", progress="上次复核中断，原解读保留，可以重新复核",
+                                   error="服务重启导致复核中断", completed_at=datetime.now(timezone.utc).isoformat())
+                        interrupted = True
+                if interrupted:
+                    save(database, task)
         yield
 
 
@@ -109,7 +122,7 @@ def summary(task):
               if key not in {"changes", "pair_history", "unpair_history", "next_change_id", "model_checkpoint", "interpretation"}}
     interpretation = task.get("interpretation", {})
     public["interpretation_status"] = interpretation.get("status", "not_started")
-    reviewable = [row for row in interpretation.get("conclusions", []) if row.get("classification") != "editorial"]
+    reviewable = [row for row in interpretation.get("conclusions", []) if effective_conclusion(row).get("classification") != "editorial"]
     public["interpretation_total"] = len(reviewable)
     public["interpretation_approved"] = sum(row["status"] == "approved" for row in reviewable)
     public["counts"] = {kind: sum(c["kind"] == kind for c in task["changes"]) for kind in KINDS}
@@ -683,7 +696,15 @@ def interpretation_job(task_id, run_id):
     try:
         paths = {doc["id"]: doc_path(task, doc) for doc in task["documents"] if doc["suffix"] == ".pdf"}
         corpus = build_corpus(task, paths)
+        with connection() as db:
+            current = read(db, task_id)
+            if current.get("interpretation", {}).get("run_id") == run_id:
+                current["interpretation"]["progress"] = "正在核对原页表格、图形与公式，并准备关联条款"
+                save(db, current)
+        corpus = prepare_corpus_evidence(corpus, task["documents"], paths, DATA / task_id / "inspection-cache")
         result = run_interpretation(corpus, checkpoint, state.get("checkpoint"))
+        result["evidence_inspection"] = corpus["metadata"].get("evidence_inspection", {})
+        result["evidence_inspection_usage"] = corpus.get("inspection_usage", [])
         result.update(status="ready", progress="AI 分层解读已生成", run_id=run_id,
                       started_at=state["started_at"], completed_at=datetime.now(timezone.utc).isoformat(),
                       metrics={"review_actions": 0, "interaction_actions": 0, "changed_characters": 0, "events": []})
@@ -725,6 +746,8 @@ def start_interpretation(task_id: str, request: InterpretationStart, background:
         previous = task.get("interpretation", {})
         if previous.get("status") == "running":
             raise HTTPException(409, "AI 解读正在进行")
+        if any(job.get("status") == "running" for job in previous.get("reanalyses", [])):
+            raise HTTPException(409, "事项复核正在运行，完成后再重新分析")
         if previous.get("status") == "ready" and not request.restart:
             return {"status": "ready", "run_id": previous["run_id"]}
         if request.restart and previous.get("metrics", {}).get("review_actions") and not request.discard_review:
@@ -853,7 +876,97 @@ def review_question(task_id: str, conclusion_id: str, update: QuestionUpdate):
 def review_response(result, item):
     # One committed response drives the item, question list and progress together.
     return {**item, "review_state": {key: result.get(key) for key in
-        ("questions", "review_history", "metrics", "summary_needs_refresh")}}
+        ("questions", "review_history", "metrics", "summary_needs_refresh", "reanalyses", "sources")}}
+
+
+def reanalysis_job(task_id, run_id, job_id):
+    def persist_progress(message):
+        with connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            current = read(db, task_id)
+            state = current.get("interpretation", {})
+            if state.get("run_id") != run_id:
+                return
+            saved = next((row for row in state.get("reanalyses", []) if row["id"] == job_id), None)
+            if saved and saved["status"] == "running":
+                saved["progress"] = message
+                save(db, current)
+
+    with connection() as db:
+        task = read(db, task_id)
+    state = task.get("interpretation", {})
+    job = next((row for row in state.get("reanalyses", []) if row["id"] == job_id), None)
+    if state.get("run_id") != run_id or not job or job["status"] != "running":
+        return
+    try:
+        paths = {doc["id"]: doc_path(task, doc) for doc in task["documents"] if doc["suffix"] == ".pdf"}
+        output = run_reanalysis(task, job, paths, persist_progress)
+        output.update(status="ready", progress="复核建议已生成，等待工程师决定是否采纳")
+    except Exception as exc:
+        output = {"status": "failed", "progress": "复核未完成，原解读及疑问已保留，可以重试",
+                  "error": str(exc)[:1800] if isinstance(exc, ValueError) else "原页读取或模型连接异常，可重试",
+                  "usage": getattr(exc, "model_usage", [])}
+    with connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        current = read(db, task_id)
+        state = current.get("interpretation", {})
+        saved = next((row for row in state.get("reanalyses", []) if row["id"] == job_id), None)
+        if state.get("run_id") == run_id and saved and saved["status"] == "running":
+            saved.update(output, completed_at=datetime.now(timezone.utc).isoformat())
+            state.setdefault("usage", []).extend(output.get("usage", []))
+            save(db, current)
+
+
+@app.post("/api/tasks/{task_id}/interpretation/conclusions/{conclusion_id}/reanalyses", status_code=202)
+def create_reanalysis(task_id: str, conclusion_id: str, update: ReanalysisStart, background: BackgroundTasks):
+    if not configuration()[2]:
+        raise HTTPException(422, "请先在项目 .env 配置模型接口")
+    with connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        task = read(db, task_id)
+        job, created = start_reanalysis(task.get("interpretation", {}), conclusion_id, update)
+        if created:
+            save(db, task)
+    if created:
+        background.add_task(reanalysis_job, task_id, update.run_id, job["id"])
+    return job
+
+
+@app.get("/api/tasks/{task_id}/interpretation/conclusions/{conclusion_id}/reanalyses")
+def list_reanalyses(task_id: str, conclusion_id: str):
+    with connection() as db:
+        state = read(db, task_id).get("interpretation", {})
+    return [job for job in state.get("reanalyses", []) if job["conclusion_id"] == conclusion_id]
+
+
+@app.post("/api/tasks/{task_id}/interpretation/conclusions/{conclusion_id}/reanalyses/{job_id}/decision")
+def review_reanalysis(task_id: str, conclusion_id: str, job_id: str, update: ReanalysisDecision):
+    with connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        task = read(db, task_id)
+        item, job, changed = decide_reanalysis(task.get("interpretation", {}), conclusion_id, job_id, update)
+        if changed:
+            save(db, task)
+    return review_response(task["interpretation"], item)
+
+
+@app.get("/api/interpretation/presentation-template")
+def download_presentation_template():
+    if not TEMPLATE.is_file():
+        raise HTTPException(503, "送审模板尚未部署，请联系维护人员")
+    return FileResponse(TEMPLATE, media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                        filename="法规研析_可复用送审模板_v1.pptx")
+
+
+@app.post("/api/tasks/{task_id}/interpretation/presentation")
+def download_interpretation_presentation(task_id: str, request: PresentationRequest):
+    with connection() as db:
+        task = read(db, task_id)
+    paths = {document["id"]: doc_path(task, document) for document in task["documents"] if document["suffix"] == ".pdf"}
+    output, snapshot = export_presentation(task, request, DATA / task_id / "interpretation-exports", paths)
+    return FileResponse(output, media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        filename="法规解读_" + ("已确认项" if request.scope == "confirmed" else "送审草稿") + ".pptx",
+        headers={"X-Interpretation-Snapshot": snapshot["digest"]})
 
 
 FRONTEND = Path(os.environ.get("REGULATION_FRONTEND_DIR") or ROOT / "frontend" / "dist").resolve()

@@ -23,7 +23,7 @@ export function useInterpretation(taskId, autoStart, changed) {
   const errorTarget = ref('')
   const retryJob = ref(null)
   const api = '/api/tasks/' + taskId + '/interpretation'
-  const conclusions = computed(() => result.value.conclusions || [])
+  const conclusions = computed(() => (result.value.conclusions || []).map(item => ({ ...item, ...item.reviewed_fields })))
   const questions = computed(() => result.value.questions || [])
   const openQuestions = computed(() =>
     questions.value.filter((q) => q.status === 'open')
@@ -55,7 +55,8 @@ export function useInterpretation(taskId, autoStart, changed) {
       }
       if (
         value.status === 'running' ||
-        value.summary_refresh_status === 'running'
+        value.summary_refresh_status === 'running' ||
+        (value.reanalyses || []).some(job => job.status === 'running')
       )
         timer = setTimeout(poll, 2500)
       changed?.(value)

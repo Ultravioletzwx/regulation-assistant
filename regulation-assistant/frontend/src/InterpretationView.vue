@@ -9,6 +9,7 @@ import {
   ChevronRight,
   CircleAlert,
   FileText,
+  Download,
   Grid2X2,
   Layers3,
   LoaderCircle,
@@ -21,6 +22,8 @@ import {
 import EvidencePreview from './EvidencePreview.vue'
 import ReviewPanel from './ReviewPanel.vue'
 import SourcePanel from './SourcePanel.vue'
+import ReanalysisPanel from './ReanalysisPanel.vue'
+import PresentationExport from './PresentationExport.vue'
 import { request, useInterpretation } from './useInterpretation'
 
 const props = defineProps({ task: Object, clauses: Array, autoStart: Boolean })
@@ -81,6 +84,7 @@ const actions = {
   legacy_approved: '历史确认',
   legacy_needs_edit: '历史存疑',
   legacy_pending: '历史未审核',
+  reanalysis_adopted: '采纳了 AI 复核建议，等待审核',
 }
 const topic = ref(''),
   selectedId = ref(''),
@@ -95,6 +99,8 @@ const sourceId = ref(''),
   pdfOpen = ref(false),
   materialsOpen = ref(false),
   mobileNav = ref(false)
+const recheckBusy = ref(false), previewSources = ref({})
+const presentationExport = ref(null)
 const reviewPanel = ref(null),
   questionList = ref(null),
   zoomDialog = ref(null),
@@ -150,7 +156,7 @@ const visible = computed(() =>
   )
 )
 const requirements = computed(() =>
-  (result.value.findings || []).filter((f) =>
+  selected.value?.reviewed_findings || (result.value.findings || []).filter((f) =>
     selected.value?.member_ids.includes(f.id)
   )
 )
@@ -160,6 +166,7 @@ const originalClauses = computed(() => {
 })
 const normalize = (v) => String(v ?? '').replace(/\s+/g, '')
 function fieldsFor(item) {
+  if (item?.reviewed_findings) return []
   const ids = new Set(
     (result.value.findings || [])
       .filter((f) => item?.member_ids.includes(f.id))
@@ -205,7 +212,7 @@ const highlightViews = computed(() =>
 )
 
 const evidence = computed(() => selected.value?.evidence || [])
-const source = computed(() => result.value.sources?.[sourceId.value])
+const source = computed(() => result.value.sources?.[sourceId.value] || previewSources.value[sourceId.value])
 const sourceDocument = computed(() =>
   props.task.documents.find((d) => d.id === source.value?.document)
 )
@@ -247,7 +254,7 @@ const displayedQuestions = computed(() =>
     .reverse()
 )
 const metering = computed(() =>
-  (result.value.usage || []).reduce(
+  [...(result.value.usage || []), ...(result.value.evidence_inspection_usage || [])].reduce(
     (m, c) => ({
       input: m.input + (c.usage?.prompt_tokens || 0),
       output: m.output + (c.usage?.completion_tokens || 0),
@@ -494,6 +501,24 @@ function beforeUnload(e) {
   e.preventDefault()
   e.returnValue = true
 }
+async function reanalysisChanged(action) {
+  await load()
+  if (action === 'adopt') refreshOverview()
+}
+async function inspectReanalysis(question) {
+  inspectQuestion(question)
+  await nextTick()
+  document.getElementById('ai-reanalysis')?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+}
+function openRecheckSource(value) {
+  previewSources.value[value.id] = value
+  sourceId.value = value.id
+  sourcePage.value = value.page
+  pdfOpen.value = true
+}
+function showPresentationExport() {
+  if (canNavigate()) presentationExport.value.open()
+}
 watch(dirty, (value) => {
   emit('dirty', Boolean(value))
   if (value) window.addEventListener('beforeunload', beforeUnload)
@@ -582,6 +607,7 @@ onUnmounted(() => {
           ><button @click="showMaterials">
             <FileText :size="16" />资料与溯源
           </button>
+          <button :disabled="result.status !== 'ready' || recheckBusy" @click="showPresentationExport"><Download :size="16" />送审 PPT</button>
         </div>
       </header>
       <main class="content">
@@ -896,11 +922,15 @@ onUnmounted(() => {
                     补充或修改疑问 <ArrowRight :size="14" />
                   </button>
                 </section>
+                <ReanalysisPanel :key="selected.id" :task-id="task.id" :run-id="result.run_id"
+                  :item="selected" :question="selectedQuestion" :jobs="result.reanalyses || []"
+                  :sources="result.sources" :disabled="busy || !!retryJob || editing" :configured="configured"
+                  @changed="reanalysisChanged" @busy="recheckBusy = $event" @source="openRecheckSource" />
                 <details class="source-details">
                   <summary><FileText :size="16" />新旧要求与具体变化点</summary>
                   <div
-                    v-for="finding in requirements"
-                    :key="finding.id"
+                    v-for="(finding, index) in requirements"
+                    :key="finding.id || index"
                     class="requirements-block"
                   >
                     <h3>{{ finding.title }}</h3>
@@ -1007,7 +1037,7 @@ onUnmounted(() => {
                   ref="reviewPanel"
                   :item="selected"
                   :question="selectedQuestion"
-                  :busy="busy"
+                  :busy="busy || recheckBusy"
                   :editing="editing"
                   :error="errorTarget === selectedId ? saveError : ''"
                   :can-retry="!!retryJob"
@@ -1067,6 +1097,10 @@ onUnmounted(() => {
           </template>
           <details class="analysis-meter">
             <summary>本次审核与分析用量</summary>
+            <p v-if="result.evidence_inspection">原页核对：{{ result.evidence_inspection.native_pages }} 页原件，
+              {{ result.evidence_inspection.native_tables }} 张结构化表格，{{ result.evidence_inspection.visual_pages }} 页视觉识别。
+              {{ result.evidence_inspection.cache_reused ? '原页识别沿用相同原件的缓存。' : '' }}</p>
+            <ul v-if="result.evidence_inspection?.warnings?.length"><li v-for="warning in result.evidence_inspection.warnings" :key="warning">{{ warning }}</li></ul>
             <p>
               阅读事件 {{ result.metrics?.interaction_actions || 0 }} 次 ·
               审核操作记录（含历史） {{ result.metrics?.review_actions || 0 }} 次 ·
@@ -1090,6 +1124,7 @@ onUnmounted(() => {
       @close="materialsOpen = false"
       @inspect="inspectFromSource"
     />
+    <PresentationExport ref="presentationExport" :task="task" :result="result" />
     <dialog
       ref="questionList"
       class="side-dialog"
@@ -1165,6 +1200,7 @@ onUnmounted(() => {
               >
                 查看解读 <ArrowUpRight :size="14" /></button
               ><template v-if="q.status === 'open'"
+                ><button class="text-button" :disabled="busy || !!retryJob" @click="inspectReanalysis(q)">AI 复核</button
                 ><button
                   class="text-button"
                   :disabled="busy || !!retryJob"

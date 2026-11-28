@@ -119,7 +119,7 @@ async function home() {
 function updated(value) {
   if (!active.value || !value.conclusions) return
   const reviewable = value.conclusions.filter(
-    (c) => c.classification !== 'editorial'
+    (c) => (c.reviewed_fields?.classification ?? c.classification) !== 'editorial'
   )
   const fields = {
     interpretation_status: value.status,

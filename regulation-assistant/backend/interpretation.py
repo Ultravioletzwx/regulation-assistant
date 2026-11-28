@@ -287,6 +287,12 @@ def verified_findings(result, units, sources):
                         owners = [unit["id"] for unit in units if ref in unit["sources"]]
                         if owners and not set(owners) <= set(finding.unit_ids):
                             errors.append(f"单元 {finding.unit_ids} 声称表{number}缺少，但本批单元 {owners} 的来源 {ref} 已提供该表。请合并相关单元，核对后修正未决问题。")
+        if finding.classification in {"editorial", "unchanged"} and not finding.unresolved:
+            from .reanalysis import technical_values
+            if technical_values(finding.old_requirement) != technical_values(finding.new_requirement):
+                errors.append(f"单元 {finding.unit_ids} 的物理参数或公差不同，不能归为表达调整或完全延续")
+            if any(unit.get("visual_unresolved") for unit in applicable):
+                errors.append(f"单元 {finding.unit_ids} 涉及尚未读取的图形或公式，不能直接确定技术等价；须保留具体未决问题")
         # Every compared side must cite evidence from that unit, not just a convenient context.
         for unit in units:
             if unit["id"] in finding.unit_ids:
@@ -299,6 +305,11 @@ def verified_findings(result, units, sources):
         raise ValueError("\n".join(errors[:25]))
     rows = [finding.model_dump() for finding in result.findings]
     for row in rows:
+        for unit in units:
+            if unit["id"] in row["unit_ids"]:
+                row["unresolved"] = list(dict.fromkeys(row["unresolved"] + unit.get("visual_unresolved", [])))
+        if any(sources[piece["source_id"]].get("method") == "vision" for piece in row["evidence"]):
+            row["unresolved"] = list(dict.fromkeys(row["unresolved"] + ["视觉识别结果需对照原页人工核对"]))
         if row["classification"] in {"editorial", "unchanged"} and row["unresolved"]:
             row["classification"] = "uncertain"
             row["unresolved"].append("结构或表达调整仍有未解决的技术等价性问题，保留复核。")
@@ -347,12 +358,15 @@ def verified_synthesis(result, findings, metadata=None):
 
 
 class ModelClient:
-    def __init__(self, thinking=True):
+    def __init__(self, thinking=True, model=None, images=None, max_tokens=24000):
         self.endpoint, self.model, self.key = configuration()
+        self.model = model or self.model
         if not self.key:
             raise ValueError("请在项目 .env 配置 AIHUBMIX_API_KEY 后启动 AI 解读")
         self.usage = []
         self.thinking = thinking
+        self.images = images or []
+        self.max_tokens = max_tokens
 
     def completion(self, instruction, payload, schema, repair, previous=""):
         content, finish, usage, returned_model = [], None, {}, None
@@ -360,11 +374,14 @@ class ModelClient:
             {"role": "system", "content": instruction + "\n仅输出符合以下 JSON Schema 的 JSON 对象。\n" + json.dumps(schema.model_json_schema(), ensure_ascii=False)},
             {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
         ]
+        if self.images:
+            messages[1]["content"] = [{"type": "text", "text": messages[1]["content"]}] + [
+                {"type": "image_url", "image_url": {"url": image}} for image in self.images]
         if previous:
             messages.extend([{"role": "assistant", "content": previous}, {"role": "user", "content": repair + "\n请只修复上述问题，保留已正确的内容，返回修复后的完整 JSON。分类值严格使用 Schema 中的枚举。"}])
         with httpx.Client(timeout=httpx.Timeout(240, connect=25), trust_env=False, follow_redirects=False, proxy=gateway_proxy()) as client:
             with client.stream("POST", self.endpoint, headers={"Authorization": f"Bearer {self.key}"}, json={
-                "model": self.model, "messages": messages, "max_tokens": 24000, "thinking": {"type": "enabled" if self.thinking else "disabled"},
+                "model": self.model, "messages": messages, "max_tokens": self.max_tokens, "thinking": {"type": "enabled" if self.thinking else "disabled"},
                 "response_format": {"type": "json_object"}, "stream": True, "stream_options": {"include_usage": True},
             }) as response:
                 if not response.is_success:
@@ -432,6 +449,8 @@ context 中可能含跨批次候选对应条款，需要阅读确认技术对象
 old_requirement/new_requirement 概括两侧要求，explanation 解释变化，engineering_impact 提供有依据的工程核对事项。
 每项 evidence 用 source_id 与逐字原文短摘录，涵盖每个 unit 的全部原始版本；可额外引用 context。
 对图形、公式、跨页表格抽取不足明确写入 unresolved，不根据常识猜数值，不推断未提供附件正文。
+context 中 method=native_table 的来源保留原页表格行列，method=vision 的来源为辅助视觉识别，须结合原文并保留人工核对提示。
+unit.visual_unresolved 列明尚未识别的相关原页；不得在图形/公式未核对时声称技术含义完全相同。
 old_requirement/new_requirement 中的数字必须在对应侧 evidence 引用的原文中出现，短摘录优先包含关键数字。计算出的差值只放 explanation，注明是计算结果。
 topic 使用 barrier/occupants/measurement/rating/procedure/references 中的主主题。"""
 
@@ -456,7 +475,7 @@ PDF原件已归档。图形尚未识别、公式文字抽取异常须准确这�
 
 
 OVERVIEW_INSTRUCTION = """你是汽车被动安全法规解读工程师，请把输入技术结论写成可直接阅读的中文修订概览。
-summary 用150至230字概括整体修订方向与主要工程主题；highlights 选择5至7项关键变化，每项60至100字，写清技术对象、新旧变化及必要边界。topics 每主题给出一段简明总结。
+summary 用150至230字概括整体修订方向与主要工程主题；highlights 选择最多7项关键变化，少量结论不必凑数，每项60至100字，写清技术对象、新旧变化及必要边界。topics 必须恰好覆盖输入结论中出现的主题，每主题一段简明总结，不增加其他主题或重复主题。
 优先呈现具体技术变化，证据不足事项保持未决，表达或编号调整简要概括。保留适用范围、型号和参数主语，避免把特定对象的要求泛化。
 所有数值须来自所引用的输入结论。highlights.member_ids 逐字使用输入结论的成员编号。
 只输出法规内容，不得把本提示、JSON字段名、审核状态或审核流程写进概览。输入summary已是当前有效结论。
@@ -558,7 +577,7 @@ def run_interpretation(corpus, checkpoint, cached=None):
 
     try:
         synthesis = client.request(OVERVIEW_INSTRUCTION,
-                                   {"conclusions": merged, "topics": TOPICS, "metadata": corpus.get("metadata", {})}, OverviewUpdate, verify_overview)
+                                   {"conclusions": merged, "topics": {key: TOPICS[key] for key in TOPICS if any(row['topic'] == key for row in merged)}, "metadata": corpus.get("metadata", {})}, OverviewUpdate, verify_overview)
     finally:
         usage.extend(client.usage)
         save_aggregation("章节分析与主题归并已保存，正在校验整体概览")
@@ -582,7 +601,7 @@ def verified_overview(data, conclusions):
     allowed = {member for item in conclusions for member in item["member_ids"]}
     expected_topics = {item["topic"] for item in conclusions}
     if {item.topic for item in data.topics} != expected_topics or len(data.topics) != len(expected_topics):
-        raise ValueError("更新概览的主题与当前结论不一致")
+        raise ValueError(f"更新概览的主题与当前结论不一致。topics须恰好包含{sorted(expected_topics)}，每个一次；当前为{[item.topic for item in data.topics]}")
 
     def check(text, rows):
         if re.search(r"\b(?:pending|member_ids|review_status|summary)\b|本次审核结果|不能泛化|须写明各自主语", text, re.I):
@@ -602,13 +621,16 @@ def verified_overview(data, conclusions):
 
 
 def regenerate_overview(result):
+    from .effective import effective_conclusion
+
+    current = [effective_conclusion(item) for item in result["conclusions"]]
     conclusions = [{"member_ids": item["member_ids"], "topic": item["topic"], "classification": item["classification"],
-                    "title": item["title"], "summary": item.get("reviewed_summary", item["summary"]),
+                    "title": item["title"], "summary": item["summary"],
                     "engineering_impact": item["engineering_impact"], "unresolved": item["unresolved"],
-                    "engineering_comment": item["review_note"]} for item in result["conclusions"]]
+                    "engineering_comment": item["review_note"]} for item in current]
     client = ModelClient(thinking=False)
     try:
-        data = client.request(OVERVIEW_INSTRUCTION, {"conclusions": conclusions, "topics": TOPICS},
+        data = client.request(OVERVIEW_INSTRUCTION, {"conclusions": conclusions, "topics": {key: TOPICS[key] for key in TOPICS if any(row['topic'] == key for row in conclusions)}},
                               OverviewUpdate, lambda data: verified_overview(data, conclusions))
     except Exception as exc:
         error = ValueError(str(exc) if isinstance(exc, ValueError) else "概览连接中断，可重试")
