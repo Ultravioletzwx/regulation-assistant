@@ -48,6 +48,6 @@ Render the reusable template and real exported decks; inspect every layout, long
 - [x] Render actual current-interpretation PPT, inspect editability and source provenance, and verify browser download and template reuse.
 - [x] Update README/product/design/acceptance records; source, reusable assets and real-sample evidence are ready for commit.
 - [x] Commit and push the source and reusable assets to the private feature branch. Implementation commit `2aa1f9f` is present on `origin/codex/ai-recheck-ppt-20261128`; 82 tests and the staged frontend build pass.
-- [ ] After the user closes the old service, start the updated normal service and verify it. Automatic approval rejected stopping the old service; user action requested. Do not transfer acceptance review records to normal data.
+- [x] User closed the old service; rebuilt the normal frontend and started the updated service on 8768. Verified current frontend, model configuration, original task, template download, native PPT export and browser recheck/export entry points. Original conclusions, questions and review history are preserved; only normal reading metrics changed. No acceptance review records were transferred.
 
 Excel output, expert accounts, knowledge-library integration and automated specialist signoff remain outside this implementation.
