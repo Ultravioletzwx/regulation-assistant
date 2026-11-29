@@ -142,7 +142,8 @@ class InterpretationContracts(unittest.TestCase):
         context = {(sources[ref]["side"], sources[ref]["number"]) for ref in unit["context"]}
         self.assertIn(("old", "3.4"), context)
         self.assertIn(("new", "L.1.3.4"), context)
-        self.assertEqual(len(corpus["units"]), len(task["changes"]))
+        self.assertEqual({unit['id'] for unit in corpus['units']} | {row['unit_id'] for row in corpus['metadata']['excluded_nontechnical_units']}, {row['id'] for row in task['changes']})
+        self.assertTrue(all('仅章节标题' in row['reason'] for row in corpus['metadata']['excluded_nontechnical_units']))
         # Extended requirements keep a numbered candidate despite low text similarity.
         for number in ("E.4.2", "E.4.6.2"):
             candidate = next(unit for unit in corpus["units"] if any(sources[ref]["side"] == "new" and sources[ref]["number"] == number for ref in unit["sources"]))
@@ -227,6 +228,64 @@ class InterpretationContracts(unittest.TestCase):
             updated = {**corpus, "digest": "new-metadata-digest"}
             run_interpretation(updated, saved.append, result["checkpoint"])
             self.assertEqual(calls, ["OverviewUpdate"])
+
+    def test_compressed_model_context_preserves_exact_source_permissions(self):
+        from backend.interpretation import model_units
+        units = [{'id': 1, 'sources': ['a'], 'context': ['b', 'c']},
+                 {'id': 2, 'sources': ['b'], 'context': ['a', 'c']},
+                 {'id': 3, 'sources': ['c'], 'context': []}]
+        payload = model_units(units)
+        self.assertEqual(len(payload['context_groups']), 1)
+        for before, after in zip(units, payload['units']):
+            allowed = set(after['sources'] + after['context'] + payload['context_groups'].get(after.get('context_group'), []))
+            self.assertEqual(allowed, set(before['sources'] + before['context']))
+        self.assertEqual(units[0]['context'], ['b', 'c'])
+
+    def test_shared_context_budget_is_counted_once_and_coordination_spans_groups(self):
+        from backend.interpretation import coordination_groups
+        corpus = {'sources': {'s1': {'text': 'a' * 80}}, 'units': [
+            {'id': 1, 'group': 'test', 'sources': ['s1'], 'context': []},
+            {'id': 2, 'group': 'test', 'sources': ['s1'], 'context': []},
+            {'id': 3, 'group': 'rating', 'sources': ['s1'], 'context': []}]}
+        batches = make_batches(corpus, limit=100)
+        self.assertEqual([[u['id'] for u in batch] for batch in batches], [[1, 2], [3]])
+        self.assertEqual([[u['id'] for u in group] for group in coordination_groups(corpus, batches)], [[1, 2, 3]])
+
+    def test_cross_batch_coordination_is_verified_and_preserves_initial_findings(self):
+        from backend.interpretation import run_interpretation, OverviewUpdate
+        units = self.units + [{'id': 2, 'group': 'rating', 'sources': ['s1', 's2'], 'context': []}]
+        corpus = {'sources': self.sources, 'units': units, 'digest': 'cross-groups', 'metadata': {}}
+        initial = [{**self.finding, 'id': 'b1f1'}, {**self.finding, 'unit_ids': [2], 'id': 'b2f1'}]
+        checked = {**self.finding, 'unit_ids': [1, 2]}
+        synthesis = self.synthesis()
+        synthesis.conclusions[0].member_ids = ['k1f1']
+        synthesis.highlights[0].member_ids = ['k1f1']
+        calls, saved = [], []
+        class FakeClient:
+            def __init__(self, **kwargs): self.model, self.usage = 'fixture', []
+            def request(self, instruction, payload, schema, verify):
+                calls.append(schema.__name__)
+                if schema is BatchResult:
+                    self_outer.assertEqual(len(payload['initial_findings']), 2)
+                    return verify(BatchResult.model_validate({'findings': [checked]}))
+                if schema is Synthesis: return verify(synthesis)
+                return verify(OverviewUpdate.model_validate({k: v for k, v in synthesis.model_dump().items() if k != 'conclusions'}))
+        self_outer = self
+        cached = {'model': 'fixture', 'digest': 'cross-groups', 'plan': [[1], [2]],
+                  'batches': {'0': [initial[0]], '1': [initial[1]]}, 'usage': []}
+        with patch('backend.interpretation.ModelClient', FakeClient):
+            result = run_interpretation(corpus, saved.append, cached)
+            self.assertEqual(len(result['initial_findings']), 2)
+            self.assertEqual(result['findings'][0]['unit_ids'], [1, 2])
+            self.assertEqual(result['coverage']['analyzed_units'], 2)
+            self.assertTrue(result['checkpoint']['coordination'])
+            calls.clear()
+            run_interpretation(corpus, saved.append, result['checkpoint'])
+            self.assertEqual(calls, ['OverviewUpdate'])
+            calls.clear()
+            result['checkpoint']['coordination']['0']['findings'][0]['evidence'][0]['quote'] = '不在原文的错误摘录'
+            run_interpretation(corpus, saved.append, result['checkpoint'])
+            self.assertEqual(calls, ['BatchResult', 'OverviewUpdate'])
 
     def test_overview_refresh_respects_current_reviewed_values(self):
         from backend.interpretation import OverviewUpdate, verified_overview

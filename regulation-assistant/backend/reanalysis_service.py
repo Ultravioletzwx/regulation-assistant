@@ -10,10 +10,11 @@ from uuid import uuid4
 from dotenv import dotenv_values
 from pydantic import Field
 
-from .document_evidence import inspect_pages, page_image
+from .document_evidence import inspect_pages, page_image, apply_scope_regions, match_embedded_figures
+from .table_evidence import logical_tables
 from .effective import effective_conclusion
 from .interpretation import ModelClient, ModelData, build_corpus, referenced_sections
-from .analysis import compact, pages_from_pdf
+from .analysis import compact, pages_from_pdf, similarity
 from .reanalysis import ReanalysisProposal, verify_proposal, source_quote_text
 
 
@@ -65,7 +66,7 @@ def vision_model():
     return values.get("AIHUBMIX_VISION_MODEL") or "qwen3.5-flash"
 
 
-def recheck_context(task, item, paths):
+def recheck_context(task, item, paths, question=None):
     result = task["interpretation"]
     selected = {piece["source_id"] for piece in effective_conclusion(item).get("evidence", [])}
     originals = {member for member in item.get("member_ids", [])}
@@ -87,16 +88,38 @@ def recheck_context(task, item, paths):
         context_id = "context-" + hashlib.sha256(identity_text.encode()).hexdigest()[:20]
         sources[context_id] = {**source, "id": context_id, "recheck_priority": priority}
         identities.add(identity)
+    query = '\n'.join((item.get('title', ''), item.get('summary', ''), (question or {}).get('note', ''),
+        *(source['text'] for source in sources.values())))
+    specific_terms = [term for term in ('SWR', 'OLC', '头枕', '胎压', '白车身', '俯仰角', '采样', '滤波', '扫描') if term.lower() in query.lower()]
+    initial = list(sources.values())
     for unit in corpus["units"]:
         if unit["id"] not in unit_ids:
             continue
         for key in unit["sources"] + unit["context"]:
             source = corpus["sources"][key]
+            if key in unit['context']:
+                semantic = any(term.lower() in source['text'].lower() for term in specific_terms)
+                linked = any(source['document'] == origin['document'] and (
+                    source['number'].startswith(origin['number'] + '.') or origin['number'].startswith(source['number'] + '.')) for origin in initial)
+                if not semantic and not linked and max((similarity(source['text'], origin['text']) for origin in initial), default=0) < .45:
+                    continue
             identity = (source["document"], source["number"], source["page"])
             if identity not in identities:
                 add_context(source, priority=90 if key in unit["sources"] else 0)
     current = effective_conclusion(item)
-    context_text = current.get("title", "") + "\n" + current.get("summary", "") + "\n" + "\n".join(source["text"] for source in sources.values())
+    question_text = (question or {}).get('note', '')
+    context_text = current.get("title", "") + "\n" + current.get("summary", "") + "\n" + question_text + "\n" + "\n".join(source["text"] for source in sources.values())
+    # Explicit hints retrieve archived scoped clauses, never unbounded neighbor pages.
+    page_hints = {int(value) for value in re.findall(r'(?:第|物理页\s*)(\d+)\s*页?', question_text)}
+    page_hints.update(int(value) for value in re.findall(r'(?<!\d)(\d+)\s*页', question_text))
+    table_hints = {compact(value) for value in re.findall(r'表\s*((?:[A-Z][.－-]?)?\d+(?:[.－-]\d+)*)', question_text)}
+    section_hints = set(re.findall(r'(?<![\w.])(?:[A-Z]\.)?\d+(?:\.\d+)+', question_text))
+    for source in corpus['sources'].values():
+        hinted_page = any(source['page'] <= page <= source['end_page'] for page in page_hints)
+        hinted_table = any('表' + label in compact(source['text']) for label in table_hints)
+        hinted_section = any(source['number'] == number or source['number'].startswith(number + '.') for number in section_hints)
+        if hinted_page or hinted_table or hinted_section:
+            add_context(source, priority=95)
     titles = {compact(title).replace("车内乘员安全指数-", "") for title in re.findall(r"《([^》]{3,100})》", context_text)}
     terms = [term for term in ("头枕", "高调器", "H点", "采样", "扫描", "滤波", "OLC", "侵入", "标定", "质量") if term.lower() in context_text.lower()]
     retrieved = 0
@@ -168,7 +191,7 @@ def visual_read(pages, sources, paths, cache_directory=None):
                 pass
     page_aliases = {f"p{index}": page for index, page in enumerate(selected, 1)}
     expected = set(page_aliases)
-    images = [page_image(paths[page["document"]], page["page"]) for page in selected]
+    images = [page_image(paths[page["document"]], page["page"], clips=page['clips']) if page.get('clips') else page_image(paths[page['document']], page['page']) for page in selected]
     client = ModelClient(thinking=False, model=vision_model(), images=images, max_tokens=16000)
 
     def verify(data):
@@ -215,15 +238,24 @@ def run_reanalysis(task, job, paths, progress):
     original = effective_conclusion(item)
     usage = []
     try:
-        sources, metadata = recheck_context(task, item, paths)
+        sources, metadata = recheck_context(task, item, paths, job['question'])
         progress("正在核对原页表格、图形、公式及跨页内容")
         inspection = inspect_pages(sources, task["documents"], paths)
+        apply_scope_regions(inspection, metadata.get('scope_roots_by_document', {}), sources, paths)
         added = {key: deepcopy(value) for key, value in sources.items() if key not in task["interpretation"]["sources"]}
-        added.update(inspection["sources"])
+        tables = logical_tables(sources, inspection, paths)
+        match_embedded_figures(inspection, paths)
+        complete_pages = {(source['document'], segment['page']) for source in tables.values() if source['table']['complete'] for segment in source['table']['segments']}
+        for page in inspection['pages']:
+            if (page['document'], page['page']) in complete_pages:
+                page['flags'] = [flag for flag in page['flags'] if flag != 'table']
+        if not metadata.get('bounded_scope'):
+            added.update(inspection['sources'])
+        added.update(tables)
         sources.update(added)
         progress("正在读取复杂原页并检查数值与引用")
         visual_cache = Path(next(iter(paths.values()))).parent / "visual-cache"
-        visual, visual_usage, visual_warnings = visual_read(inspection["pages"], sources, paths, cache_directory=visual_cache)
+        visual, visual_usage, visual_warnings = visual_read(inspection["pages"], {**sources, **inspection['sources']}, paths, cache_directory=visual_cache)
         usage.extend(visual_usage)
         sources.update(visual)
         added.update(visual)

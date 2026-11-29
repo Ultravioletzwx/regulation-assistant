@@ -191,6 +191,8 @@ class TaskInput(BaseModel):
     scope: str = "mpdb"
     old_pages: str = ""
     new_pages: str = ""
+    old_sections: str = Field(default="", max_length=200)
+    new_sections: str = Field(default="", max_length=200)
     condition: str = Field(default="MPDB", min_length=1, max_length=48)
 
 
@@ -235,6 +237,11 @@ def create_task(config, inputs, background, *, sample_workbook=False):
                     if not 1 <= first <= last <= doc["page_count"]:
                         raise ValueError("页码范围不在 PDF 内")
                     doc["pages"] = [first, last]
+                    roots = [part.strip().upper() for part in re.split(r"[,，、;；]", getattr(config, f"{role}_sections")) if part.strip()]
+                    if any(not re.fullmatch(r"(?:[A-Z]\.)?\d+(?:\.\d+)*", root) for root in roots):
+                        raise ValueError("条款范围请填写条款号，如 G.1 或 4.4.1；多个范围用逗号分隔")
+                    if roots:
+                        doc["section_roots"] = list(dict.fromkeys(roots))
             task["documents"].append(doc)
         with connection() as db:
             save(db, task)
@@ -955,7 +962,7 @@ def download_presentation_template():
     if not TEMPLATE.is_file():
         raise HTTPException(503, "送审模板尚未部署，请联系维护人员")
     return FileResponse(TEMPLATE, media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
-                        filename="法规研析_可复用送审模板_v1.pptx")
+                        filename="法规研析_可复用送审模板_v2.pptx")
 
 
 @app.post("/api/tasks/{task_id}/interpretation/presentation")

@@ -104,17 +104,23 @@ def technical_values(text):
         "km/h": ("speed", Decimal(1)), "ms": ("time", Decimal(1)), "s": ("time", Decimal(1000)),
         "%": ("ratio", Decimal(1)), "kn": ("force", Decimal(1000)), "n": ("force", Decimal(1)),
         "°": ("angle", Decimal(1))}
-    measurements = list(re.finditer(r"(\d+(?:\.\d+)?)\s*(?:±\s*\d+(?:\.\d+)?\s*)?(kg|mm|cm|km\s*/\s*h|kHz|Hz|kN|ms|%|g|°|s|N|m)(?![A-Za-z])", cleaned, re.I))
-    kinds = {units[compact(match[2])][0] for match in measurements}
-    factors = {units[compact(match[2])][1] for match in measurements}
-    if len(kinds) == len(factors) == 1:
-        kind, factor = next(iter(kinds)), next(iter(factors))
-        return {f"{kind}:{(Decimal(value) * factor).normalize()}" for value in numeric_tokens(cleaned)}
-    if measurements:
-        return {f"{units[compact(match[2])][0]}:{(Decimal(match[1]) * units[compact(match[2])][1]).normalize()}" for match in measurements}
-    if re.search(r"缺陷数|评分|分值", cleaned):
+    measurements = list(re.finditer(r"(\d+(?:\.\d+)?)\s*(?:±\s*(\d+(?:\.\d+)?)\s*)?(kg|mm|cm|km\s*/\s*h|kHz|Hz|kN|ms|%|g|°|s|N|m)(?![A-Za-z])", cleaned, re.I))
+    values = set()
+    for match in measurements:
+        kind, factor = units[compact(match[3])]
+        values.add(f"{kind}:{(Decimal(match[1]) * factor).normalize()}")
+        if match[2] is not None:
+            values.add(f"{kind}:{(Decimal(match[2]) * factor).normalize()}")
+    for match in re.finditer(r'((?:[<>≤≥＜＞]?\s*\d+(?:\.\d+)?\s*[/、~～—-]\s*)+[<>≤≥＜＞]?\s*\d+(?:\.\d+)?)\s*(kg|mm|cm|km\s*/\s*h|kHz|Hz|kN|ms|%|g|°|s|N|m)(?![A-Za-z])', cleaned, re.I):
+        kind, factor = units[compact(match[2])]
+        values.update(f'{kind}:{(Decimal(value) * factor).normalize()}' for value in numeric_tokens(match[1]))
+    # Reference numbers are not physical values. Dimensionless SWR limits are.
+    for match in re.finditer(r'(?<![\d.])(?=(?:SWR\s*[<>=≤≥＜＞]+\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*[<>=≤≥＜＞]+\s*SWR))', cleaned, re.I):
+        values.add('swr:' + format(Decimal(match[1] or match[2]).normalize(), 'f'))
+    if not values and re.search(r"缺陷数|评分|分值", cleaned):
         return {"score:" + value for value in numeric_tokens(cleaned)}
-    return set()
+    return values
+
 
 
 def source_quote_text(source):
@@ -147,8 +153,9 @@ def verify_proposal(proposal, sources, original):
         for side in ("old", "new"):
             support = " ".join(source_quote_text(sources[e.source_id]) for e in finding.evidence
                                if sources[e.source_id]["side"] == side)
-            if numeric_tokens(getattr(finding, side + "_requirement")) - numeric_tokens(support):
-                raise ValueError("新旧要求包含对应侧证据未支持的数值")
+            unsupported = numeric_tokens(getattr(finding, side + "_requirement")) - numeric_tokens(support)
+            if unsupported:
+                raise ValueError(f"{'旧版' if side == 'old' else '新版'}要求包含对应侧证据未支持的数值 {sorted(unsupported)}；请引用含这些数值的原句或表格行，保持新旧版本归属")
         if proposal.classification == "editorial" and technical_values(finding.old_requirement) != technical_values(finding.new_requirement):
             raise ValueError("物理参数或公差发生变化，不能仅归为表达调整")
     original_issues = set(original.get("unresolved", []))

@@ -40,6 +40,15 @@ class ReanalysisContracts(unittest.TestCase):
         return decide_reanalysis(self.state, "c1", job["id"], ReanalysisDecision(run_id="run1",
             revision=kwargs.pop("revision", self.item["revision"]), request_id="decision-1", action=kwargs.pop("action", "adopt"), **kwargs))
 
+    def test_technical_values_ignore_clause_numbers_but_keep_tolerances_and_swr(self):
+        from backend.reanalysis import technical_values
+        self.assertEqual(technical_values('2.5.1 规定压板前倾5°±0.5°、外倾25°±0.5°'),
+                         technical_values('G.1.1.5.1 规定压板前倾5±0.5°、外倾25±0.5°'))
+        self.assertNotEqual(technical_values('质量1400±20kg，速度50km/h'),
+                            technical_values('质量1400±30kg，速度50km/h'))
+        self.assertEqual(technical_values('SWR≥4.00，3.50＞SWR≥3.00'), technical_values('SWR≥4，3.5＞SWR≥3'))
+        self.assertNotEqual(technical_values('SWR≥4'), technical_values('SWR≥3.5'))
+
     def test_duplicate_start_reuses_job_and_another_request_cannot_run_in_parallel(self):
         job, created = self.start()
         self.assertTrue(created)
@@ -62,6 +71,19 @@ class ReanalysisContracts(unittest.TestCase):
             else: payload["findings"][0]["new_requirement"] = "质量1700 kg"
             with self.assertRaises(ValueError):
                 verify_proposal(ReanalysisProposal.model_validate(payload), self.sources, self.item)
+
+    def test_decimal_spelling_and_superscript_do_not_create_unsupported_values(self):
+        for key in self.sources:
+            self.sources[key]['text'] = '评级条件为SWR≥4.00、3.50及3.00，g=9.81 m/s2，位移127 mm。'
+        finding = self.payload['findings'][0]
+        finding['old_requirement'] = 'SWR≥4.0、3.5及3，g=9.81 m/s²，位移127mm。'
+        finding['new_requirement'] = finding['old_requirement']
+        finding['evidence'] = [{'source_id': k, 'quote': v['text']} for k, v in self.sources.items()]
+        self.payload.update(summary='SWR≥4、3.5及3的门槛延续。', classification='editorial')
+        verify_proposal(ReanalysisProposal.model_validate(self.payload), self.sources, self.item)
+        finding['new_requirement'] += '限值3.6。'
+        with self.assertRaisesRegex(ValueError, '3.6'):
+            verify_proposal(ReanalysisProposal.model_validate(self.payload), self.sources, self.item)
 
     def test_numeric_technical_change_cannot_hide_as_editorial(self):
         self.payload["classification"] = "editorial"

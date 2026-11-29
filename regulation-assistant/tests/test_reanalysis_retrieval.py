@@ -32,3 +32,18 @@ class ReferenceRetrieval(unittest.TestCase):
         pages, _ = planned_pages(sources, 4)
         self.assertIn(('new', 150, 'new'), pages)
         self.assertIn(('new', 297, 'new'), pages)
+
+    def test_question_page_table_and_section_hints_retrieve_scoped_evidence(self):
+        base = {'document': 'new', 'filename': 'new.pdf', 'side': 'new', 'context': False}
+        first = {**base, 'id': 's1', 'number': '4.4.1', 'page': 71, 'end_page': 71, 'text': '车顶强度评价'}
+        continuation = {**base, 'id': 's2', 'number': '4.4.1.2', 'page': 71, 'end_page': 72, 'text': '表4-40 评级续行'}
+        outside = {**base, 'id': 's3', 'number': 'G.1.2', 'page': 174, 'end_page': 174, 'text': '照片要求'}
+        item = {'id': 'c1', 'title': '车顶评级', 'summary': '核对评级表', 'member_ids': ['f1'], 'evidence': [{'source_id': 's1'}]}
+        task = {'documents': [{'id': 'new', 'name': 'new.pdf', 'suffix': '.pdf', 'role': 'new'}],
+                'interpretation': {'sources': {'s1': first}, 'findings': [{'id': 'f1', 'unit_ids': [1]}]}}
+        corpus = {'sources': {'s1': first, 's2': continuation, 's3': outside}, 'units': [
+            {'id': 1, 'sources': ['s1'], 'context': []}], 'metadata': {}}
+        with patch('backend.reanalysis_service.build_corpus', return_value=corpus), patch('backend.reanalysis_service.referenced_sections', return_value=[]):
+            sources, _ = recheck_context(task, item, {'new': 'new.pdf'}, {'note': '请核对第72页表4-40和4.4.1.2条的续行'})
+        self.assertTrue(any(row['number'] == '4.4.1.2' and row['end_page'] == 72 for row in sources.values()))
+        self.assertFalse(any(row['number'] == 'G.1.2' for row in sources.values()))

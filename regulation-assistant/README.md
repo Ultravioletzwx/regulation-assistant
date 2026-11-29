@@ -51,3 +51,6 @@ npm --prefix frontend run build
 ```
 
 独立数据及页面构建目录可通过`REGULATION_DATA_DIR`和`REGULATION_FRONTEND_DIR`指定，用于隔离联调，不影响正常工作台。最新疑问复核、真实模型与送审PPT验证见[2026-11-28验收记录](docs/ai-recheck-ppt-acceptance.md)，前轮记录见[AI验收记录](docs/ai-acceptance.md)和[研读工作台验收记录](docs/review-workbench-acceptance.md)。视觉规范见[DESIGN.md](DESIGN.md)。
+
+
+2026-11-29 范围与证据更新：新建任务支持“顶压（车顶强度）”自动范围（2026 合订本 G.1 与 4.4.1），指定物理页码时可再填写条款根范围。系统按条款边界裁切共享页视觉证据，按所属条款、表名、相邻页位置归并续表，并保留分段页码与单元格。相关短条款共享上下文，跨组协调保留初步结果与恢复检查点；复核读取疑问中的页码、表号和条款提示，规范小数位数等价表示，仍严格校验逐字引文、新旧归属和未支持数值。PPT 新导出采用参考评审示例的 v2 模板。

@@ -29,6 +29,7 @@ const form = ref(initialForm()),
 const scopes = {
   mpdb: 'C-IASI MPDB · 自动定位',
   side_impact: 'C-IASI 侧面碰撞 · 自动定位',
+  roof_strength: 'C-IASI 顶压（车顶强度）· 自动定位',
   manual: '指定 PDF 页码',
 }
 let timer, listTimer
@@ -41,6 +42,8 @@ function initialForm() {
     condition: 'MPDB',
     old_pages: '',
     new_pages: '',
+    old_sections: '',
+    new_sections: '',
   }
 }
 const activeStatus = computed(() =>
@@ -185,7 +188,7 @@ async function create() {
       ? 'MPDB'
       : values.scope === 'side_impact'
         ? '侧面碰撞'
-        : values.condition
+        : values.scope === 'roof_strength' ? '顶压（车顶强度）' : values.condition
   const body = new FormData()
   body.append('metadata', JSON.stringify(values))
   for (const side of ['old', 'new'])
@@ -455,12 +458,16 @@ onUnmounted(() => {
                 v-model="form.new_pages"
                 placeholder="130-150"
                 required
-            /></label></div
+            /></label></div>
+          <div class="form-columns">
+            <label>旧版条款范围（选填）<input v-model="form.old_sections" placeholder="如 2、3" /></label>
+            <label>新版条款范围（选填）<input v-model="form.new_sections" placeholder="如 G.1、4.4.1" /></label>
+          </div><small>页码与条款范围同时生效；子条款自动包含，其他同页章节不纳入比较。</small
         ></template>
         <details class="source-details">
           <summary>附加历史流程资料（选填）</summary>
           <p class="muted">
-            工况表与送审模板沿用旧版导出流程，本轮尚未升级AI解读导出。
+            此处资料供历史流程导出使用；AI 解读成果使用工作台内的专用送审模板。
           </p>
           <label
             >工况 XLSX<input

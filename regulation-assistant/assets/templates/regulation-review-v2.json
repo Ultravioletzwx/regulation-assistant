@@ -1,0 +1,63 @@
+{
+  "version": 2,
+  "name": "法规研析 · 评审示例版",
+  "width": 1600,
+  "height": 900,
+  "font": "Microsoft YaHei",
+  "colors": {
+    "ink": "#000000",
+    "green": "#10362D",
+    "pale": "#EAF1EA",
+    "warm": "#F7ECD9",
+    "line": "#DCE5DB",
+    "white": "#FFFFFF",
+    "muted": "#4D574F",
+    "paper": "#FCFDF9"
+  },
+  "layouts": [
+    {
+      "key": "cover",
+      "slide": 0
+    },
+    {
+      "key": "overview",
+      "slide": 1
+    },
+    {
+      "key": "highlight",
+      "slide": 2
+    },
+    {
+      "key": "topic",
+      "slide": 3
+    },
+    {
+      "key": "comparison",
+      "slide": 4
+    },
+    {
+      "key": "parameters",
+      "slide": 5
+    },
+    {
+      "key": "evidence",
+      "slide": 6
+    },
+    {
+      "key": "issues",
+      "slide": 7
+    },
+    {
+      "key": "matrix",
+      "slide": 8
+    },
+    {
+      "key": "flow",
+      "slide": 9
+    }
+  ],
+  "bodyMinimumPt": 16,
+  "titlePt": 32,
+  "conclusionPt": 20,
+  "tableRowPixels": 102
+}

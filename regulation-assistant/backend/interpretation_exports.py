@@ -21,15 +21,15 @@ from pptx import Presentation
 from pptx.dml.color import RGBColor
 from pptx.util import Pt
 from pydantic import BaseModel, ConfigDict, Field
-from PIL import ImageFont
+from PIL import Image, ImageFont
 
 from .analysis import compact
 from .effective import effective_conclusion, effective_findings
 from .interpretation import TOPICS
 
 ROOT = Path(__file__).resolve().parents[1]
-TEMPLATE = ROOT / "assets/templates/regulation-review-v1.pptx"
-TEMPLATE_INFO = ROOT / "assets/templates/regulation-review-v1.json"
+TEMPLATE = ROOT / "assets/templates/regulation-review-v2.pptx"
+TEMPLATE_INFO = ROOT / "assets/templates/regulation-review-v2.json"
 STATUS = {"approved": "工程师已确认", "pending": "待工程师审核", "needs_edit": "有未处理疑问"}
 CLASSIFICATION = {"substantive": "技术变化", "uncertain": "待核对", "editorial": "表达调整"}
 FONT = "Microsoft YaHei"
@@ -78,7 +78,7 @@ def wrapped_lines(text, width, points, bold=False):
     return lines
 
 
-def text_pages(text, width=1152, points=21, lines=10):
+def text_pages(text, width=1472, points=16, lines=10):
     rows = wrapped_lines(text, width, points)
     return ["\n".join(rows[start:start + lines]) for start in range(0, len(rows), lines)] or [""]
 
@@ -116,7 +116,7 @@ def make_snapshot(task, request):
         "scope": request.scope, "conclusions": rows, "sources": deepcopy(result.get("sources", {})),
         "questions": [deepcopy(q) for q in result.get("questions", []) if q["conclusion_id"] in selected and q["status"] == "open"],
         "documents": [{k: row.get(k) for k in ("id", "name", "sha256", "role")} for row in task.get("documents", [])],
-        "include_evidence": request.include_evidence, "template_version": 1}
+        "include_evidence": request.include_evidence, "template_version": 2}
     snapshot["digest"] = hashlib.sha256(json.dumps(snapshot, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
     snapshot["created_at"] = datetime.now(timezone.utc).isoformat()
     return snapshot
@@ -169,12 +169,17 @@ class TemplateDeck:
                 field = shape.name[3:]
                 value = values.get(field)
                 if field == "page": value = f"{len(self.presentation.slides):02d}"
+                if field == "conclusion" and value is None:
+                    value = values.get('title', '')
+                    if len(value) > 60:
+                        value = '本页为送审依据，技术判断及适用边界见正文'
+
                 if value is not None:
                     set_text(shape, value)
                 elif "【" in shape.text:
                     set_text(shape, "")
                 if field == "title":
-                    for size in (46, 42, 38, 34, 32, 28, 24, 22, 20, 18) if key == "cover" else (32, 28, 24, 22, 20, 18):
+                    for size in (32, 30, 28, 26, 24):
                         lines = wrapped_lines(shape.text, shape.width / 9525, size, bold=True)
                         if len(lines) > 1 and len(lines[-1].strip()) < 4 and size > 18:
                             continue
@@ -182,8 +187,6 @@ class TemplateDeck:
                             for paragraph in shape.text_frame.paragraphs:
                                 for run in paragraph.runs: run.font.size = Pt(size)
                             break
-                if field == "source":
-                    shape.top, shape.height = 642 * 9525, 64 * 9525
                 if field == "image":
                     if image:
                         stream = BytesIO(image)
@@ -198,9 +201,9 @@ class TemplateDeck:
                 if rows:
                     while len(shape.table.rows) > len(rows):
                         shape.table._tbl.remove(shape.table.rows[len(shape.table.rows) - 1]._tr)
-                    shape.height = len(rows) * 85 * 9525
+                    shape.height = len(rows) * 102 * 9525
                     for row in shape.table.rows:
-                        row.height = 85 * 9525
+                        row.height = 102 * 9525
                 for ri, row in enumerate(shape.table.rows):
                     for ci, cell in enumerate(row.cells):
                         value = (rows[ri][ci] if rows and ri < len(rows) else "")
@@ -236,11 +239,28 @@ def slide_notes(item, snapshot):
 
 def footer(item, snapshot):
     refs = evidence_caption(item, snapshot["sources"]).splitlines()
-    return "\n".join(refs[:2]) + (f"\n另有{len(refs)-2}处依据，完整出处见本页备注" if len(refs) > 2 else "")
+    return '\n'.join(next((ref for ref in refs if ref.startswith(side)), '') for side in ('旧：', '新：')).strip()
 
 
 def source_image(source, path, quote=""):
     with fitz.open(path) as pdf:
+        segments = source.get('table', {}).get('segments', [])
+        if source.get('method') == 'logical_table' and segments:
+            pieces = []
+            for segment in segments:
+                page = pdf[segment['page'] - 1]
+                clip = (fitz.Rect(segment['bbox']) + (-6, -6, 6, 6)) & page.rect
+                raw = page.get_pixmap(matrix=fitz.Matrix(2, 2), alpha=False, clip=clip).tobytes('png')
+                pieces.append(Image.open(BytesIO(raw)).convert('RGB'))
+            image = Image.new('RGB', (max(piece.width for piece in pieces), sum(piece.height for piece in pieces) + 16 * (len(pieces) - 1)), 'white')
+            top = 0
+            for piece in pieces:
+                image.paste(piece, (0, top))
+                top += piece.height + 16
+            stream = BytesIO(); image.save(stream, format='PNG')
+            return stream.getvalue(), {'document': source['document'], 'page': segments[0]['page'],
+                'pages': [segment['page'] for segment in segments], 'segments': segments,
+                'kind': '跨页表格归并局部' if len(segments) > 1 else '原页表格局部'}
         candidates = []
         table_quote = "表" in quote or len(set(re.findall(r"\d+(?:\.\d+)?", quote))) >= 5
         figure_quote = bool(re.search(r"图\s*(?:[A-Z]\s*\.?\s*)?\d|\bFigure\s+\d", quote, re.I))
@@ -322,6 +342,19 @@ def parameter_rows(item, changes):
     return rows
 
 
+def slide_excerpt(text, fallback):
+    # Use an existing complete sentence; never invent or truncate a technical claim.
+    sentence = re.split(r'(?<=[。！？])|\n', text.strip(), maxsplit=1)[0]
+    return sentence if len(sentence) <= 110 else fallback
+
+
+def cited_sources(item, sources, side, paths):
+    cited = {piece['source_id'] for piece in item.get('evidence', [])}
+    candidates = [source for key, source in sources.items() if source['side'] == side and source['document'] in paths
+        and (key in cited or source.get('method') == 'logical_table' and set(source.get('owner_sources', [])) & cited)]
+    return sorted(candidates, key=lambda source: source.get('method') != 'logical_table')
+
+
 def export_presentation(task, request, folder, paths):
     snapshot = make_snapshot(task, request)
     rows, sources = snapshot["conclusions"], snapshot["sources"]
@@ -329,18 +362,14 @@ def export_presentation(task, request, folder, paths):
     scope = "仅工程师已确认项" if request.scope == "confirmed" else "送审草稿，含待审核项"
     common = f"{scope} · {snapshot['created_at'][:10]} · {snapshot['digest'][:12]}"
     deck.add("cover", {"title": snapshot["title"], "subtitle": f"{snapshot['old_version']} → {snapshot['new_version']}",
-        "body": f"{snapshot['condition']}\n{scope}，共{len(rows)}项解读；提交专家审阅", "source": common})
+        "body": f"{snapshot['condition']}\n{scope}，共{len(rows)}项解读；提交专家审阅", "source": common, "conclusion": "新旧版本的工程变化与待核对边界分别呈现"})
     topics = [topic for topic in TOPICS if any(row["topic"] == topic for row in rows)]
     directions = "本次主要涉及" + "、".join(TOPICS[topic] for topic in topics) + "。"
     # Build this export's overview from its effective, selected interpretations, not stale global AI prose.
-    overview = directions + "\n\n" + "\n\n".join(row["summary"] for row in rows[:3])
-    for index, part in enumerate(text_pages(overview, points=25, lines=8)):
+    overview = directions + "\n\n" + "\n\n".join(slide_excerpt(row["summary"], row["title"]) for row in rows[:4])
+    for index, part in enumerate(text_pages(overview, width=1408, points=16, lines=10)):
         deck.add("overview", {"title": "整体变化" + (f" · 续{index}" if index else ""),
-            "lead": "本次修订涉及的工程主题与主要技术要求", "body": part, "source": common})
-        # Overview body needs the large reading frame rather than the short template list frame.
-        slide = deck.presentation.slides[-1]
-        body = next(shape for shape in slide.shapes if shape.name == "ra:body")
-        body.top, body.height = 260 * 9525, 365 * 9525
+            "lead": "本次修订涉及的工程主题与主要技术要求", "body": part, "source": common, "conclusion": directions})
     focus = []
     for point in task["interpretation"].get("highlights", []):
         for item in rows:
@@ -348,85 +377,96 @@ def export_presentation(task, request, folder, paths):
                 focus.append(item)
     for item in focus[:6] or rows[:3]:
         params = parameter_rows(item, task.get("changes", []))
-        chunks = text_pages(item["summary"], width=690 if params else 1152, points=24, lines=7)
+        chunks = [slide_excerpt(item["summary"], item["title"])]
         for index, part in enumerate(chunks):
             values = {"title": item["title"], "section": "重点变化 · " + STATUS[item["status"]],
-                "body": part, "source": footer(item, snapshot), "impact": "工程关注见本项详情"}
+                "body": part, "source": footer(item, snapshot), "impact": "工程关注见本项详情", "conclusion": item["title"]}
             if params:
                 values.update(old=" ".join(params[0][1].splitlines()), new=" ".join(params[0][2].splitlines()))
                 slide = deck.add("highlight", values, slide_notes(item, snapshot), conclusion_id=item["id"])
                 for name in ("old", "new"):
                     shape = next(shape for shape in slide.shapes if shape.name == "ra:" + name)
                     for p in shape.text_frame.paragraphs:
-                        for r in p.runs: r.font.size = Pt(26)
+                        for r in p.runs: r.font.size = Pt(24)
             else:
-                deck.add("issues", values, slide_notes(item, snapshot), conclusion_id=item["id"])
+                candidates = cited_sources(item, sources, 'new', paths) if request.include_evidence else []
+                if candidates:
+                    ref = candidates[0]
+                    quote = next((piece['quote'] for piece in item['evidence'] if piece['source_id'] == ref['id']), ref['text'][:180])
+                    bitmap, region = source_image(ref, paths[ref['document']], quote)
+                    notes = json.loads(slide_notes(item, snapshot)); notes['source_image'] = region
+                    values['source'] = f"{ref['filename']} · {ref['number']} · PDF第{'、'.join(map(str, region.get('pages', [region['page']])))}页 · {region['kind']}"
+                    values['impact'] = slide_excerpt(item.get('engineering_impact', ''), '完整工程关注及适用边界见附录')
+                    deck.add('evidence', values, json.dumps(notes, ensure_ascii=False), image=bitmap, conclusion_id=item['id'])
+                else:
+                    deck.add("issues", values, slide_notes(item, snapshot), conclusion_id=item["id"])
     for topic in topics:
         members = [row for row in rows if row["topic"] == topic]
         outline = "\n\n".join(f"{index:02d}  {item['title']}（{STATUS[item['status']]}）" for index, item in enumerate(members, 1))
         for index, part in enumerate(text_pages(outline, lines=8)):
             deck.add("topic", {"title": TOPICS[topic] + (f" · 续{index}" if index else ""),
-                "lead": f"本主题包含{len(members)}项解读，以下逐项说明变化与依据。", "body": part, "source": common})
-        for item in members:
-            notes = slide_notes(item, snapshot)
-            caption = footer(item, snapshot)
-            # Every current summary and engineering note stays editable and unabridged.
-            narrative = item["summary"]
-            if item.get("engineering_impact"): narrative += "\n\n工程关注：" + item["engineering_impact"]
-            if item.get("review_note"): narrative += "\n\n工程师补充：" + item["review_note"]
-            for index, part in enumerate(text_pages(narrative, points=21, lines=10)):
-                slide = deck.add("issues", {"title": item["title"], "section": STATUS[item["status"]] + " · " + CLASSIFICATION[item["classification"]],
-                    "body": part, "source": caption}, notes, conclusion_id=item["id"])
-            for finding in item["findings"]:
-                old = text_pages(finding.get("old_requirement", ""), width=544, points=21, lines=7)
-                new = text_pages(finding.get("new_requirement", ""), width=544, points=21, lines=7)
-                for index in range(max(len(old), len(new))):
-                    deck.add("comparison", {"title": finding["title"], "section": STATUS[item["status"]] + " · 新旧要求对照",
-                        "old": old[index] if index < len(old) else "本页无续文",
-                        "new": new[index] if index < len(new) else "本页无续文",
-                        "impact": "具体变化与原文引文见本项说明和备注", "source": caption}, notes, conclusion_id=item["id"])
-            params = parameter_rows(item, task.get("changes", []))
-            cell_rows = []
-            for row in params:
-                parts = [text_pages(cell, width=360, points=20, lines=2) for cell in row]
-                for index in range(max(map(len, parts))):
-                    cell_rows.append([part[index] if index < len(part) else "" for part in parts])
-            for start in range(0, len(cell_rows), 3):
-                deck.add("parameters", {"title": item["title"], "impact": "原文参数对照；当前工程师解读见本项说明页", "source": caption},
-                    notes, rows=[["参数 / 条件", "旧版原文", "新版原文"], *cell_rows[start:start + 3]], conclusion_id=item["id"])
-            issues = list(item.get("unresolved", []))
-            issues.extend("工程师疑问：" + (question.get("note") or question["reason"]) for question in snapshot["questions"] if question["conclusion_id"] == item["id"])
-            if issues:
-                for part in text_pages("\n\n".join(issues), lines=10):
-                    deck.add("issues", {"title": "待核对 · " + item["title"], "body": part, "source": caption}, notes, conclusion_id=item["id"])
-            if request.include_evidence:
-                chosen = []
-                for side in ("old", "new"):
-                    ref = next((sources[piece["source_id"]] for piece in item.get("evidence", [])
-                        if piece["source_id"] in sources and sources[piece["source_id"]]["side"] == side
-                        and sources[piece["source_id"]]["document"] in paths), None)
-                    if ref: chosen.append(ref)
-                for ref in chosen:
-                    if not Path(paths[ref["document"]]).is_file():
-                        raise HTTPException(409, "关联 PDF 原件缺失，补充原件后再导出含原页的 PPT")
-                    label = "旧版" if ref["side"] == "old" else "新版"
-                    quote = next(piece["quote"] for piece in item["evidence"] if sources.get(piece["source_id"]) == ref)
-                    bitmap, region = source_image(ref, paths[ref["document"]], quote)
-                    image_notes = json.loads(notes)
-                    image_notes["source_image"] = region
-                    # Flattened table OCR loses its columns. Keep the complete quote
-                    # in notes and show the reviewed requirement beside the original table.
-                    requirements = [finding.get(ref["side"] + "_requirement", "") for finding in item["findings"]
-                        if any(piece["source_id"] in sources and sources[piece["source_id"]]["document"] == ref["document"]
-                            and sources[piece["source_id"]]["page"] <= ref.get("end_page", ref["page"])
-                            and sources[piece["source_id"]].get("end_page", sources[piece["source_id"]]["page"]) >= ref["page"]
-                            for piece in finding.get("evidence", []))]
-                    body = "\n\n".join(dict.fromkeys(value for value in requirements if value)) or quote
-                    for index, part in enumerate(text_pages(body, width=384, points=21, lines=8)):
-                        deck.add("evidence", {"title": label + "原文依据 · " + item["title"], "body": part,
-                            "impact": "图示与表格取自实际原件，完整要求请结合原文核对。",
-                            "source": f"{ref['filename']} · {ref['number']} · PDF第{region['page']}页 · {region['kind']}"},
-                            json.dumps(image_notes, ensure_ascii=False), image=bitmap, conclusion_id=item["id"])
+                "lead": f"本主题包含{len(members)}项解读，以下逐项说明变化与依据。", "body": part, "source": common, "conclusion": members[0]['title']})
+    # Complete current readings remain editable in a clearly separated appendix.
+    snapshot["appendix_start_slide"] = len(deck.presentation.slides) + 1
+    for item in rows:
+        notes = slide_notes(item, snapshot)
+        caption = footer(item, snapshot)
+        # Every current summary and engineering note stays editable and unabridged.
+        narrative = item["summary"]
+        if item.get("engineering_impact"): narrative += "\n\n工程关注：" + item["engineering_impact"]
+        if item.get("review_note"): narrative += "\n\n工程师补充：" + item["review_note"]
+        for index, part in enumerate(text_pages(narrative, points=16, lines=10)):
+            slide = deck.add("issues", {"title": "附录 · " + item["title"], "conclusion": item["title"], "section": STATUS[item["status"]] + " · " + CLASSIFICATION[item["classification"]],
+                "body": part, "source": caption}, notes, conclusion_id=item["id"])
+        for finding in item["findings"]:
+            old = text_pages(finding.get("old_requirement", ""), width=664, points=16, lines=7)
+            new = text_pages(finding.get("new_requirement", ""), width=664, points=16, lines=7)
+            for index in range(max(len(old), len(new))):
+                deck.add("comparison", {"title": "附录 · " + finding["title"], "conclusion": finding["title"], "section": STATUS[item["status"]] + " · 新旧要求对照",
+                    "old": old[index] if index < len(old) else "本页无续文",
+                    "new": new[index] if index < len(new) else "本页无续文",
+                    "impact": "具体变化与原文引文见本项说明和备注", "source": caption}, notes, conclusion_id=item["id"])
+        params = parameter_rows(item, task.get("changes", []))
+        cell_rows = []
+        for row in params:
+            parts = [text_pages(cell, width=480, points=16, lines=2) for cell in row]
+            for index in range(max(map(len, parts))):
+                cell_rows.append([part[index] if index < len(part) else "" for part in parts])
+        for start in range(0, len(cell_rows), 3):
+            deck.add("parameters", {"title": "附录 · " + item["title"], "conclusion": item["title"], "impact": "原文参数对照；当前工程师解读见本项说明页", "source": caption},
+                notes, rows=[["参数 / 条件", "旧版原文", "新版原文"], *cell_rows[start:start + 3]], conclusion_id=item["id"])
+        issues = list(item.get("unresolved", []))
+        issues.extend("工程师疑问：" + (question.get("note") or question["reason"]) for question in snapshot["questions"] if question["conclusion_id"] == item["id"])
+        if issues:
+            for part in text_pages("\n\n".join(issues), lines=10):
+                deck.add("issues", {"title": "附录 · 待核对 · " + item["title"], "conclusion": "待核对：" + item["title"], "body": part, "source": caption}, notes, conclusion_id=item["id"])
+        if request.include_evidence:
+            chosen = []
+            for side in ("old", "new"):
+                candidates = cited_sources(item, sources, side, paths)
+                ref = candidates[0] if candidates else None
+                if ref: chosen.append(ref)
+            for ref in chosen:
+                if not Path(paths[ref["document"]]).is_file():
+                    raise HTTPException(409, "关联 PDF 原件缺失，补充原件后再导出含原页的 PPT")
+                label = "旧版" if ref["side"] == "old" else "新版"
+                quote = next((piece['quote'] for piece in item['evidence'] if sources.get(piece['source_id']) == ref), ref['text'][:180])
+                bitmap, region = source_image(ref, paths[ref["document"]], quote)
+                image_notes = json.loads(notes)
+                image_notes["source_image"] = region
+                # Flattened table OCR loses its columns. Keep the complete quote
+                # in notes and show the reviewed requirement beside the original table.
+                requirements = [finding.get(ref["side"] + "_requirement", "") for finding in item["findings"]
+                    if any(piece["source_id"] in sources and sources[piece["source_id"]]["document"] == ref["document"]
+                        and sources[piece["source_id"]]["page"] <= ref.get("end_page", ref["page"])
+                        and sources[piece["source_id"]].get("end_page", sources[piece["source_id"]]["page"]) >= ref["page"]
+                        for piece in finding.get("evidence", []))]
+                body = "\n\n".join(dict.fromkeys(value for value in requirements if value)) or quote
+                for index, part in enumerate(text_pages(body, width=430, points=16, lines=8)):
+                    deck.add("evidence", {"title": "附录 · " + label + "原文依据 · " + item["title"], "conclusion": item["title"], "body": part,
+                        "impact": "图示与表格取自实际原件，完整要求请结合原文核对。",
+                        "source": f"{ref['filename']} · {ref['number']} · PDF第{'、'.join(map(str, region.get('pages', [region['page']])))}页 · {region['kind']}"},
+                        json.dumps(image_notes, ensure_ascii=False), image=bitmap, conclusion_id=item["id"])
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     export_id = uuid4().hex

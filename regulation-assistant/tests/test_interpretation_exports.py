@@ -122,13 +122,36 @@ class InterpretationPresentation(unittest.TestCase):
         self.assertIn('复核工程关注', text)
         self.assertFalse(any(row['layout'] == 'parameters' for row in snapshot['slides']))
 
+    def test_v2_follows_reference_colors_typography_and_frame(self):
+        from backend.interpretation_exports import TEMPLATE, TEMPLATE_INFO
+        info = json.loads(TEMPLATE_INFO.read_text(encoding='utf-8'))
+        self.assertEqual(info['version'], 2)
+        self.assertEqual(info['colors']['green'], '#10362D')
+        self.assertEqual(info['colors']['pale'], '#EAF1EA')
+        self.assertEqual(info['colors']['warm'], '#F7ECD9')
+        deck = Presentation(TEMPLATE)
+        self.assertEqual((deck.slide_width, deck.slide_height), (15240000, 8572500))
+        self.assertEqual(len(deck.slides), 10)
+        for slide in deck.slides:
+            shapes = {shape.name: shape for shape in slide.shapes}
+            self.assertEqual(shapes['ra:title'].left, 64 * 9525)
+            self.assertEqual(shapes['ra:title'].text_frame.paragraphs[0].runs[0].font.size.pt, 32)
+            self.assertEqual(str(shapes['结论底栏'].fill.fore_color.rgb), '10362D')
+            self.assertGreater(shapes['ra:page'].top, shapes['结论底栏'].top + shapes['结论底栏'].height)
+        output, snapshot = self.export(include_evidence=False)
+        self.assertEqual(snapshot['template_version'], 2)
+        self.assertFalse(any('【' in shape.text for slide in Presentation(output).slides for shape in slide.shapes if shape.has_text_frame))
+
     def test_long_current_summary_is_paginated_without_losing_content(self):
         self.item['reviewed_summary'] = ''.join(f'这是第{index}项工程师修正后的具体要求。' for index in range(120))
         output, snapshot = self.export(include_evidence=False)
         deck = Presentation(output)
         body = ''.join(shape.text for slide in deck.slides for shape in slide.shapes if shape.has_text_frame and shape.name == 'ra:body')
         self.assertIn(''.join(self.item['reviewed_summary'].split()), ''.join(body.split()))
-        self.assertGreater(len(snapshot['slides']), 12)
+        self.assertLessEqual(snapshot['appendix_start_slide'], 8)
+        appendix = list(deck.slides)[snapshot['appendix_start_slide'] - 1:]
+        self.assertGreater(len(appendix), 2)
+        self.assertTrue(any('附录' in shape.text for slide in appendix for shape in slide.shapes if shape.name == 'ra:title'))
         for slide in deck.slides:
             for shape in slide.shapes:
                 self.assertGreaterEqual(shape.left, 0)

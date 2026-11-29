@@ -4,7 +4,7 @@ import re
 import subprocess
 import unicodedata
 from collections import Counter
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from difflib import SequenceMatcher
 from pathlib import Path
 
@@ -31,6 +31,7 @@ class AutomaticScope:
     rating_title: str
     rating_group: str
     appendices: dict[str, str]
+    bounded_roots: dict[str, str] = field(default_factory=dict)
 
 
 AUTOMATIC_SCOPES = {
@@ -43,6 +44,10 @@ AUTOMATIC_SCOPES = {
         "侧面碰撞", {"侧面碰撞试验规程": "side_test", "侧面碰撞评价规程": "side_rating"},
         "4.3", "侧面碰撞评价", "side_rating", {"F": "side_test"},
     ),
+    "roof_strength": AutomaticScope(
+        "顶压（车顶强度）", {"车顶强度试验规程": "roof_test", "车顶强度评价规程": "roof_rating"},
+        "4.4.1", "车顶强度评价", "roof_rating", {"G": "roof_test"}, {"roof_test": "G.1"},
+    ),
 }
 
 
@@ -51,7 +56,8 @@ APPENDIX = re.compile(r"^附录([A-Z])(?:[（(]|$)")
 REFERENCE_CONTINUATION = re.compile(r"^(?:所示|节(?:中|的|调整|和|、|[，。]))")
 EXCLUDED = re.compile(r"车外行人安全|车辆辅助安全|耐撞性与维修经济性|新能源汽车专项|PedestrianSafetyIndex|VehicleAssistantSafetyIndex", re.I)
 GROUPS = {"test": "试验规程", "rating": "评价规程", "knee": "膝部保护动态试验",
-          "side_test": "侧面碰撞试验规程", "side_rating": "侧面碰撞评价规程", "manual": "指定被动安全范围"}
+          "side_test": "侧面碰撞试验规程", "side_rating": "侧面碰撞评价规程",
+          "roof_test": "车顶强度试验规程", "roof_rating": "车顶强度评价规程", "manual": "指定被动安全范围"}
 MPDB_PARAMETERS = {
     "6.1.1": ("壁障总质量",),
     "6.1.2": ("重心横向偏差", "重心距前轴向后", "重心距地面"),
@@ -70,7 +76,9 @@ MEASURE = re.compile(r"(?P<value>\d+(?:\.\d+)?)\s*(?P<unit>km/h|kg|mm|%)\s*(?:±
 TECHNICAL_FILE = re.compile(r"(?<![A-Z])TD\s*(\d{3})(?!\d)(?:\s*《([^》]{1,100})》)?", re.I)
 TEXT_DIFF_TOKEN = re.compile(r"[-−]?\d+(?:[.．]\d+)?|[A-Za-zＡ-Ｚａ-ｚ]+|[^\s]")
 TEXT_DIFF_LIMIT = 4000
-UNRECOGNIZED_GLYPH = re.compile(r"[\ufffd\ue000-\uf8ff\U000f0000-\U0010fffd]")
+# U+F06C is the visible Wingdings list bullet in the archived CIASI PDFs.
+# Its presence does not mean a physical formula failed extraction.
+UNRECOGNIZED_GLYPH = re.compile(r"(?!\uf06c)[\ufffd\ue000-\uf8ff\U000f0000-\U0010fffd]")
 MPDB_INTRUSION_TITLE = "壁障侵入深度"
 MPDB_INTRUSION_NUMBERS = {"4.2.3", "4.2.4.2.2.3"}
 MPDB_INTRUSION_INLINE = re.compile(r"(?<=。)[ \t]*(?=\d+(?:[ \t]*\.[ \t]*\d+)+[ \t]+壁障侵入深度[ \t]*$)", re.M)
@@ -148,11 +156,12 @@ def parse_document(document, path: Path, scope):
             raise ValueError(f"{document['name']} 首页未识别为车内乘员安全文件。")
         group = "manual"
     allowed_pages = document.get("pages")
+    section_roots = document.get("section_roots", [])
     if allowed_pages and allowed_pages[1] > len(pages):
         raise ValueError(f"{document['name']} 的页码范围超过文档页数。")
     sections = []
     current = None
-    started = scope == "manual"
+    started = scope == "manual" and not section_roots
     active = group
     empty_pages = []
     prefixes = {group: letter + "." for letter, group in profile.appendices.items()} if merged else {}
@@ -177,7 +186,7 @@ def parse_document(document, path: Path, scope):
             appendix = APPENDIX.match(clean.upper())
             if merged and appendix:
                 active = profile.appendices.get(appendix[1], "")
-                started = bool(active)
+                started = bool(active) and active not in profile.bounded_roots
                 current = None
                 continue
             heading = HEADING.match(raw)
@@ -190,6 +199,13 @@ def parse_document(document, path: Path, scope):
                 if "." not in number and (not re.fullmatch(r"[1-9]", number) or len(raw) - len(raw.lstrip()) > 2 or not re.match(r"[\u3400-\u9fff]", body)):
                     heading = None
                 if merged:
+                    root = profile.bounded_roots.get(active)
+                    if heading and root:
+                        if number == root or number.startswith(root + "."):
+                            started = True
+                        elif number.startswith(root.split(".")[0] + "."):
+                            active, started, current = "", False, None
+                            continue
                     in_rating = number == profile.rating_number or number.startswith(rating_prefix)
                     if heading and number == profile.rating_number and compact(body).startswith(profile.rating_title):
                         active, started, current = profile.rating_group, True, None
@@ -200,7 +216,12 @@ def parse_document(document, path: Path, scope):
                         heading = None
                     elif active == profile.rating_group and not in_rating:
                         heading = None
-                elif not started and heading and number == "1" and compact(body).startswith("简介"):
+                elif not started and heading and number == "1" and (compact(body).startswith("简介") or group == "roof_rating"):
+                    started = True
+                if heading and section_roots:
+                    if not any(number == root or number.startswith(root + ".") for root in section_roots):
+                        started, current = False, None
+                        continue
                     started = True
                 if heading and active and started:
                     key = number
@@ -215,7 +236,7 @@ def parse_document(document, path: Path, scope):
                     current = Clause(document["id"], document["name"], active, number, key, page, page, body)
                     sections.append(current)
                     continue
-            if active and started and not current and scope == "manual":
+            if active and started and not current and scope == "manual" and not section_roots:
                 current = Clause(document["id"], document["name"], active, f"页 {page}", f"page-{page}", page, page, "")
                 sections.append(current)
             if current and active and started:
