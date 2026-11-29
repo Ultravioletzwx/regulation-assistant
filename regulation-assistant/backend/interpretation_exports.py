@@ -173,6 +173,15 @@ class TemplateDeck:
                     value = values.get('title', '')
                     if len(value) > 60:
                         value = '本页为送审依据，技术判断及适用边界见正文'
+                if field == 'impact' and value:
+                    lines = wrapped_lines(value, shape.width / 9525, 16)
+                    capacity = max(1, int(shape.height / 9525 / (16 * 4 / 3 * 1.12)))
+                    if len(lines) > capacity:
+                        clause = re.split(r'(?<=[；。！？])', value, maxsplit=1)[0]
+                        lines = wrapped_lines(clause, shape.width / 9525, 16)
+                        if len(lines) > capacity:
+                            lines = ['完整工程关注见附录和本页备注']
+                    value = '\n'.join(lines)
 
                 if value is not None:
                     set_text(shape, value)
