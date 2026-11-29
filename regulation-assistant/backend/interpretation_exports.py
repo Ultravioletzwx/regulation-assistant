@@ -246,10 +246,21 @@ def source_image(source, path, quote=""):
     with fitz.open(path) as pdf:
         segments = source.get('table', {}).get('segments', [])
         if source.get('method') == 'logical_table' and segments:
-            pieces = []
+            pieces, regions = [], []
             for segment in segments:
                 page = pdf[segment['page'] - 1]
                 clip = (fitz.Rect(segment['bbox']) + (-6, -6, 6, 6)) & page.rect
+                # A native finder may include preceding prose as a spurious
+                # first row. Crop from the first retained real table row.
+                wanted = [compact(cell) for cell in segment['rows'][0]]
+                for detected in page.find_tables().tables:
+                    if max(abs(a - b) for a, b in zip(detected.bbox, segment['bbox'])) > 1:
+                        continue
+                    for index, row in enumerate(detected.extract()):
+                        if [compact(cell or '') for cell in row] == wanted:
+                            clip.y0 = max(clip.y0, detected.rows[index].bbox[1] - 6)
+                            break
+                regions.append({**segment, 'bbox': list(clip)})
                 raw = page.get_pixmap(matrix=fitz.Matrix(2, 2), alpha=False, clip=clip).tobytes('png')
                 pieces.append(Image.open(BytesIO(raw)).convert('RGB'))
             image = Image.new('RGB', (max(piece.width for piece in pieces), sum(piece.height for piece in pieces) + 16 * (len(pieces) - 1)), 'white')
@@ -259,7 +270,7 @@ def source_image(source, path, quote=""):
                 top += piece.height + 16
             stream = BytesIO(); image.save(stream, format='PNG')
             return stream.getvalue(), {'document': source['document'], 'page': segments[0]['page'],
-                'pages': [segment['page'] for segment in segments], 'segments': segments,
+                'pages': [segment['page'] for segment in segments], 'segments': regions,
                 'kind': '跨页表格归并局部' if len(segments) > 1 else '原页表格局部'}
         candidates = []
         table_quote = "表" in quote or len(set(re.findall(r"\d+(?:\.\d+)?", quote))) >= 5

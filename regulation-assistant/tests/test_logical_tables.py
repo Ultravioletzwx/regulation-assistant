@@ -38,3 +38,7 @@ class LogicalTables(unittest.TestCase):
         self.assertEqual(len(source['table']['rows']), 5)
         self.assertNotIn('126.9', source['text'])
         self.assertIn('第一侧', source['table']['columns'][0])
+        from backend.interpretation_exports import source_image
+        image, region = source_image(source, path)
+        self.assertGreater(len(image), 1000)
+        self.assertGreater(region['segments'][0]['bbox'][1], 500)
