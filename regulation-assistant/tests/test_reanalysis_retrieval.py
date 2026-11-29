@@ -43,7 +43,8 @@ class ReferenceRetrieval(unittest.TestCase):
                 'interpretation': {'sources': {'s1': first}, 'findings': [{'id': 'f1', 'unit_ids': [1]}]}}
         corpus = {'sources': {'s1': first, 's2': continuation, 's3': outside}, 'units': [
             {'id': 1, 'sources': ['s1'], 'context': []}], 'metadata': {}}
-        with patch('backend.reanalysis_service.build_corpus', return_value=corpus), patch('backend.reanalysis_service.referenced_sections', return_value=[]):
-            sources, _ = recheck_context(task, item, {'new': 'new.pdf'}, {'note': '请核对第72页表4-40和4.4.1.2条的续行'})
-        self.assertTrue(any(row['number'] == '4.4.1.2' and row['end_page'] == 72 for row in sources.values()))
-        self.assertFalse(any(row['number'] == 'G.1.2' for row in sources.values()))
+        for note in ('请核对第72页的续行', '请核对表4-40的续行', '请核对4.4.1.2条的续行'):
+            with self.subTest(note=note), patch('backend.reanalysis_service.build_corpus', return_value=corpus), patch('backend.reanalysis_service.referenced_sections', return_value=[]):
+                sources, _ = recheck_context(task, item, {'new': 'new.pdf'}, {'note': note})
+                self.assertTrue(any(row['number'] == '4.4.1.2' and row['end_page'] == 72 for row in sources.values()))
+                self.assertFalse(any(row['number'] == 'G.1.2' for row in sources.values()))

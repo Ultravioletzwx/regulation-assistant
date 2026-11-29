@@ -113,7 +113,7 @@ def recheck_context(task, item, paths, question=None):
     page_hints = {int(value) for value in re.findall(r'(?:第|物理页\s*)(\d+)\s*页?', question_text)}
     page_hints.update(int(value) for value in re.findall(r'(?<!\d)(\d+)\s*页', question_text))
     table_hints = {compact(value) for value in re.findall(r'表\s*((?:[A-Z][.－-]?)?\d+(?:[.－-]\d+)*)', question_text)}
-    section_hints = set(re.findall(r'(?<![\w.])(?:[A-Z]\.)?\d+(?:\.\d+)+', question_text))
+    section_hints = set(re.findall(r'(?<![A-Za-z0-9.])(?:[A-Z]\.)?\d+(?:\.\d+)+', question_text))
     for source in corpus['sources'].values():
         hinted_page = any(source['page'] <= page <= source['end_page'] for page in page_hints)
         hinted_table = any('表' + label in compact(source['text']) for label in table_hints)
