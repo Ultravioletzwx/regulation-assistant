@@ -5,7 +5,7 @@ import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
-from backend.interpretation import BatchResult, Evidence, Synthesis, verified_findings, verified_synthesis, make_batches, numeric_tokens
+from backend.interpretation import BatchResult, Evidence, Synthesis, verified_findings, verified_synthesis, make_batches, numeric_tokens, analysis_prompt_fingerprint, batch_fingerprint
 
 
 class InterpretationContracts(unittest.TestCase):
@@ -211,11 +211,14 @@ class InterpretationContracts(unittest.TestCase):
             def request(self, instruction, payload, schema, verify):
                 calls.append(schema.__name__)
                 self.usage.append({"usage": {"total_tokens": 10}})
+                if schema is BatchResult:
+                    return verify(BatchResult.model_validate({'findings': [self_finding]}))
                 if schema is Synthesis:
                     return verify(synthesis)
                 return verify(OverviewUpdate.model_validate({key: value for key, value in synthesis.model_dump().items() if key != "conclusions"}))
 
-        cached = {"digest": "fixture", "model": "fixture-model", "plan": [[1]], "batches": {"0": [finding]}, "usage": []}
+        self_finding = self.finding
+        cached = {"analysis_prompt": analysis_prompt_fingerprint(), "digest": "fixture", "model": "fixture-model", "plan": [[1]], "batch_fingerprints": {"0": batch_fingerprint(self.units, self.sources, {})}, "batches": {"0": [finding]}, "usage": []}
         with patch("backend.interpretation.ModelClient", FakeClient):
             result = run_interpretation(corpus, saved.append, cached)
             self.assertEqual(calls, ["Synthesis", "OverviewUpdate"])
@@ -228,6 +231,22 @@ class InterpretationContracts(unittest.TestCase):
             updated = {**corpus, "digest": "new-metadata-digest"}
             run_interpretation(updated, saved.append, result["checkpoint"])
             self.assertEqual(calls, ["OverviewUpdate"])
+            calls.clear()
+            with patch('backend.interpretation.ANALYSIS_INSTRUCTION', 'updated-analysis-prompt'):
+                run_interpretation(corpus, saved.append, result['checkpoint'])
+            self.assertEqual(calls, ['BatchResult', 'OverviewUpdate'])
+            calls.clear()
+            with patch('backend.interpretation.SYNTHESIS_INSTRUCTION', 'updated-synthesis-prompt'):
+                run_interpretation(corpus, saved.append, result['checkpoint'])
+            self.assertEqual(calls, ['Synthesis', 'OverviewUpdate'])
+            calls.clear()
+            changed = {**corpus, 'metadata': {'scope': 'roof_strength', 'evidence_inspection': {'cache_reused': True}}}
+            refreshed = run_interpretation(changed, saved.append, result['checkpoint'])
+            self.assertEqual(calls, ['BatchResult', 'Synthesis', 'OverviewUpdate'])
+            calls.clear()
+            changed['metadata']['evidence_inspection']['cache_reused'] = False
+            run_interpretation(changed, saved.append, refreshed['checkpoint'])
+            self.assertEqual(calls, ['OverviewUpdate'])
 
     def test_compressed_model_context_preserves_exact_source_permissions(self):
         from backend.interpretation import model_units
@@ -271,7 +290,8 @@ class InterpretationContracts(unittest.TestCase):
                 if schema is Synthesis: return verify(synthesis)
                 return verify(OverviewUpdate.model_validate({k: v for k, v in synthesis.model_dump().items() if k != 'conclusions'}))
         self_outer = self
-        cached = {'model': 'fixture', 'digest': 'cross-groups', 'plan': [[1], [2]],
+        cached = {'analysis_prompt': analysis_prompt_fingerprint(), 'model': 'fixture', 'digest': 'cross-groups', 'plan': [[1], [2]],
+                  'batch_fingerprints': {'0': batch_fingerprint(units[:1], self.sources, {}), '1': batch_fingerprint(units[1:], self.sources, {})},
                   'batches': {'0': [initial[0]], '1': [initial[1]]}, 'usage': []}
         with patch('backend.interpretation.ModelClient', FakeClient):
             result = run_interpretation(corpus, saved.append, cached)

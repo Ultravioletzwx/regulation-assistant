@@ -8,7 +8,7 @@ import re
 from .analysis import UNRECOGNIZED_GLYPH
 from .document_evidence import inspect_pages, apply_scope_regions, match_embedded_figures
 from .table_evidence import logical_tables
-from .reanalysis_service import visual_read, vision_model
+from .reanalysis_service import visual_read, vision_model, VISUAL_INSTRUCTION
 
 
 def prepare_corpus_evidence(corpus, documents, paths, cache_directory):
@@ -18,7 +18,7 @@ def prepare_corpus_evidence(corpus, documents, paths, cache_directory):
     hashes = {key: hashlib.sha256(Path(path).read_bytes()).hexdigest() for key, path in paths.items()}
     fingerprint = hashlib.sha256(json.dumps({"version": 3, "sources": primary, "documents": hashes,
         "scope_roots": corpus['metadata'].get('scope_roots_by_document', {}),
-        "vision_model": vision_model()}, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+        "vision_model": vision_model(), "vision_instruction": hashlib.sha256(VISUAL_INSTRUCTION.encode()).hexdigest()}, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
     cache_path = Path(cache_directory) / (fingerprint + ".json")
     cached = None
     if cache_path.is_file():

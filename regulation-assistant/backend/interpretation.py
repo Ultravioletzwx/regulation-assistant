@@ -248,9 +248,19 @@ def build_corpus(task, paths):
                          "context_sources": [{"id": ref, "filename": source["filename"], "number": source["number"], "page": source["page"]} for ref, source in sources.items() if source["context"]]}}
 
 
-def batch_fingerprint(units, sources):
+def analysis_prompt_fingerprint():
+    return hashlib.sha256(ANALYSIS_INSTRUCTION.encode()).hexdigest()
+
+
+def semantic_metadata(metadata):
+    stable = json.loads(json.dumps(metadata or {}))
+    stable.get('evidence_inspection', {}).pop('cache_reused', None)
+    return stable
+
+
+def batch_fingerprint(units, sources, metadata=None):
     refs = {ref for unit in units for ref in unit["sources"] + unit["context"]}
-    payload = {"units": units, "sources": {ref: sources[ref] for ref in sorted(refs)}}
+    payload = {"prompt": analysis_prompt_fingerprint(), "metadata": semantic_metadata(metadata), "units": units, "sources": {ref: sources[ref] for ref in sorted(refs)}}
     return hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
@@ -579,12 +589,13 @@ summary 用150至230字概括整体修订方向与主要工程主题；highlight
 def run_interpretation(corpus, checkpoint, cached=None):
     client = ModelClient(thinking=False)
     batches = make_batches(corpus)
+    analysis_prompt = analysis_prompt_fingerprint()
     plan = [[unit["id"] for unit in batch] for batch in batches]
     cached = cached or {}
-    fingerprints = {str(index): batch_fingerprint(batch, corpus["sources"]) for index, batch in enumerate(batches)}
+    fingerprints = {str(index): batch_fingerprint(batch, corpus["sources"], corpus.get("metadata")) for index, batch in enumerate(batches)}
     completed = {}
     if cached.get("model") == client.model:
-        if cached.get("digest") == corpus["digest"] and cached.get("plan") == plan:
+        if cached.get("analysis_prompt") == analysis_prompt and cached.get("digest") == corpus["digest"] and cached.get("plan") == plan and cached.get("batch_fingerprints") == fingerprints:
             completed = dict(cached.get("batches", {}))
         else:
             reusable = {value: cached.get("batches", {}).get(key) for key, value in cached.get("batch_fingerprints", {}).items()}
@@ -623,7 +634,7 @@ def run_interpretation(corpus, checkpoint, cached=None):
                 failures.append((index, failure))
             else:
                 completed[str(index)] = [{**row, "id": f"b{index + 1}f{position + 1}"} for position, row in enumerate(rows)]
-            checkpoint({"digest": corpus["digest"], "model": client.model, "batches": completed, "usage": usage, "plan": plan, "batch_fingerprints": fingerprints,
+            checkpoint({"digest": corpus["digest"], "model": client.model, "analysis_prompt": analysis_prompt, "batches": completed, "usage": usage, "plan": plan, "batch_fingerprints": fingerprints,
                         "topic_synthesis": cached.get("topic_synthesis", {}) if cached.get("model") == client.model else {},
                         "progress": f"已解读 {len(completed)}/{len(batches)} 组条款"})
     if failures:
@@ -639,11 +650,11 @@ def run_interpretation(corpus, checkpoint, cached=None):
         units = [unit for unit in corpus['units'] if unit['id'] in ids]
         refs = {ref for unit in units for ref in unit['sources'] + unit['context']}
         sources = {ref: corpus['sources'][ref] for ref in refs}
-        fingerprint = hashlib.sha256(json.dumps({'version': 2, 'units': units, 'sources': sources,
-            'findings': selected}, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+        fingerprint = hashlib.sha256(json.dumps({'version': 2, 'prompt': COORDINATION_INSTRUCTION, 'units': units, 'sources': sources,
+            'findings': selected, 'metadata': semantic_metadata(corpus.get('metadata'))}, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
         key = str(index)
         existing = coordination_cache.get(key, {})
-        checkpoint({'digest': corpus['digest'], 'model': client.model, 'batches': completed, 'usage': usage,
+        checkpoint({'digest': corpus['digest'], 'model': client.model, 'analysis_prompt': analysis_prompt, 'batches': completed, 'usage': usage,
             'plan': plan, 'batch_fingerprints': fingerprints, 'coordination': coordination_cache,
             'topic_synthesis': cached.get('topic_synthesis', {}), 'progress': '正在协调跨组结论与续表证据'})
         rows = None
@@ -660,7 +671,7 @@ def run_interpretation(corpus, checkpoint, cached=None):
                     lambda data: verified_findings(data, units, sources))
             finally:
                 usage.extend(worker.usage)
-                checkpoint({'digest': corpus['digest'], 'model': client.model, 'batches': completed, 'usage': usage,
+                checkpoint({'digest': corpus['digest'], 'model': client.model, 'analysis_prompt': analysis_prompt, 'batches': completed, 'usage': usage,
                     'plan': plan, 'batch_fingerprints': fingerprints, 'coordination': coordination_cache,
                     'topic_synthesis': cached.get('topic_synthesis', {}), 'progress': '跨组协调记录已保存，可从成功阶段继续'})
             coordination_cache[key] = {'fingerprint': fingerprint, 'findings': rows}
@@ -670,7 +681,7 @@ def run_interpretation(corpus, checkpoint, cached=None):
     topic_cache = dict(cached.get("topic_synthesis", {})) if cached.get("model") == client.model else {}
 
     def save_aggregation(progress):
-        checkpoint({"digest": corpus["digest"], "model": client.model, "batches": completed, "usage": usage, "plan": plan, "batch_fingerprints": fingerprints,
+        checkpoint({"digest": corpus["digest"], "model": client.model, "analysis_prompt": analysis_prompt, "batches": completed, "usage": usage, "plan": plan, "batch_fingerprints": fingerprints,
                     "topic_synthesis": topic_cache, "coordination": coordination_cache, "progress": progress})
 
     for topic, label in TOPICS.items():
@@ -678,9 +689,8 @@ def run_interpretation(corpus, checkpoint, cached=None):
         if not selected:
             topic_cache.pop(topic, None)
             continue
-        metadata = json.loads(json.dumps(corpus.get('metadata', {})))
-        metadata.get('evidence_inspection', {}).pop('cache_reused', None)
-        fingerprint = hashlib.sha256(json.dumps({"version": 3, "findings": selected, "metadata": metadata}, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+        metadata = semantic_metadata(corpus.get('metadata'))
+        fingerprint = hashlib.sha256(json.dumps({"version": 3, "prompt": SYNTHESIS_INSTRUCTION, "findings": selected, "metadata": metadata}, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
         existing = topic_cache.get(topic, {})
         if existing.get("fingerprint") == fingerprint:
             try:
@@ -726,7 +736,7 @@ def run_interpretation(corpus, checkpoint, cached=None):
             "topics": synthesis["topics"], "conclusions": conclusions, "usage": usage,
             "coverage": {"units": len(corpus["units"]), "analyzed_units": sum(len(f["unit_ids"]) for f in findings),
                          "sources": len(corpus["sources"]), "batches": len(batches)},
-            "checkpoint": {"digest": corpus["digest"], "model": client.model, "batches": completed, "usage": usage, "plan": plan, "batch_fingerprints": fingerprints, "topic_synthesis": topic_cache, "coordination": coordination_cache}}
+            "checkpoint": {"digest": corpus["digest"], "model": client.model, "analysis_prompt": analysis_prompt, "batches": completed, "usage": usage, "plan": plan, "batch_fingerprints": fingerprints, "topic_synthesis": topic_cache, "coordination": coordination_cache}}
 
 
 def verified_overview(data, conclusions):

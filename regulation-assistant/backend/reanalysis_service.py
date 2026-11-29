@@ -180,7 +180,7 @@ def visual_read(pages, sources, paths, cache_directory=None):
     cache_path = None
     if cache_directory:
         fingerprints = {document: hashlib.sha256(Path(paths[document]).read_bytes()).hexdigest() for document in {page['document'] for page in selected}}
-        key = hashlib.sha256(json.dumps({"version": 3, "model": vision_model(), "pages": selected,
+        key = hashlib.sha256(json.dumps({"version": 3, "instruction": hashlib.sha256(VISUAL_INSTRUCTION.encode()).hexdigest(), "model": vision_model(), "pages": selected,
             "documents": fingerprints}, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
         cache_path = Path(cache_directory) / (key + ".json")
         if cache_path.is_file():
