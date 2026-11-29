@@ -156,7 +156,9 @@
     "result": "pass",
     "frontend_build": "pass",
     "browser": "顶压自动选项、手动条款范围、实际草稿下载均验证",
-    "cache_contract": "提示变化或语义输入变化使对应阶段重算；仅缓存命中标志变化复用已验证结果；无效缓存引用重新核验。"
+    "cache_contract": "提示变化或语义输入变化使对应阶段重算；仅缓存命中标志变化复用已验证结果；无效缓存引用重新核验。",
+    "current_code_actual_output_revalidation": "正式复测的31个单元、全部逐字引文、新旧数值和14项分层结论重新通过当前代码校验。",
+    "current_code_actual_recheck_revalidation": "跨页表真实复核提案再次通过当前引用、版本、数值和逐项解除问题校验。"
   },
   "data_preservation": {
     "original_tasks_unchanged": 18,
