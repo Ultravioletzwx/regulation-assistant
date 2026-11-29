@@ -1,0 +1,192 @@
+{
+  "date": "2026-11-29",
+  "source_commit": "e0fe7beb8742ff0c03af6c682d621d106493052d",
+  "branch": "codex/roof-reliability-template-20261129",
+  "service": "http://127.0.0.1:8768/",
+  "task_id": "818fcf256c0e4aacb4c183d26736ef7e",
+  "run_id": "fcd3f516b2ce42f7be975f0ae7b6e86d",
+  "scope": "roof_strength",
+  "scope_roots": {
+    "07eab4d8d7754215af9f156e5dce3540": [],
+    "878278780e3a4ccb997bc047ee70309a": [],
+    "a4d8abbf962e48b4ac42452af876abbb": [
+      "G.1",
+      "4.4.1"
+    ]
+  },
+  "inputs": [
+    {
+      "name": "车内乘员安全指数 车顶强度试验规程（2023版）.pdf",
+      "side": "old",
+      "sha256": "f154e358c34a47472092a7f4e4aba36bbc98c2c7120e81b67568a11a55aab1b6"
+    },
+    {
+      "name": "车内乘员安全指数 车顶强度评价规程 （2023版）.pdf",
+      "side": "old",
+      "sha256": "f52d3883dbe3a35ea0a1ed05d7fda6c7654fc669227d1d19236705b325073ca5"
+    },
+    {
+      "name": "车内乘员安全指数测试评价规程（2026版）.pdf",
+      "side": "new",
+      "sha256": "d6e0a67aada32706281ce5558a3373b8f1c704181af951d423962b696fee4508"
+    }
+  ],
+  "coverage": {
+    "units": 31,
+    "analyzed_units": 31,
+    "sources": 71,
+    "batches": 2
+  },
+  "raw_units": 40,
+  "excluded_headings": [
+    {
+      "unit_id": 3,
+      "reason": "仅章节标题，子条款仍完整参与分析",
+      "sources": [
+        "s3"
+      ]
+    },
+    {
+      "unit_id": 5,
+      "reason": "仅章节标题，子条款仍完整参与分析",
+      "sources": [
+        "s5"
+      ]
+    },
+    {
+      "unit_id": 10,
+      "reason": "仅章节标题，子条款仍完整参与分析",
+      "sources": [
+        "s10",
+        "s11"
+      ]
+    },
+    {
+      "unit_id": 13,
+      "reason": "仅章节标题，子条款仍完整参与分析",
+      "sources": [
+        "s15"
+      ]
+    },
+    {
+      "unit_id": 20,
+      "reason": "仅章节标题，子条款仍完整参与分析",
+      "sources": [
+        "s28",
+        "s29"
+      ]
+    },
+    {
+      "unit_id": 23,
+      "reason": "仅章节标题，子条款仍完整参与分析",
+      "sources": [
+        "s34",
+        "s35"
+      ]
+    },
+    {
+      "unit_id": 28,
+      "reason": "仅章节标题，子条款仍完整参与分析",
+      "sources": [
+        "s42",
+        "s43"
+      ]
+    },
+    {
+      "unit_id": 31,
+      "reason": "仅章节标题，子条款仍完整参与分析",
+      "sources": [
+        "s48",
+        "s49"
+      ]
+    },
+    {
+      "unit_id": 35,
+      "reason": "仅章节标题，子条款仍完整参与分析",
+      "sources": [
+        "s55",
+        "s56"
+      ]
+    }
+  ],
+  "classification_counts": {
+    "editorial": 11,
+    "uncertain": 1,
+    "substantive": 2
+  },
+  "substantive": [
+    "车顶强度试验对象扩展至带必要部件的白车身",
+    "车辆俯仰角测量新增空载胎压前置条件"
+  ],
+  "remaining_expert_question": [
+    {
+      "title": "SWR计算用整备质量实测来源及载荷/车重单位表述的保留程度未决",
+      "unresolved": [
+        "新版未逐字保留“不是厂商规定整备质量”及“载荷和车重单位为 N”，是否由 G.1.1.1 与 4.4.1.1.1 完全涵盖未决，需结合 G.1 章节 171 页起及 4.4.1 完整文本进一步核对。"
+      ]
+    }
+  ],
+  "exact_pixel_image_pairs": 5,
+  "logical_tables": 3,
+  "table_recheck": {
+    "mode": "正式复核服务函数，独立回归输入中保留旧误报；未提交采纳或确认",
+    "answer": "已核对：新版表4-40在第71页列出表头及优秀（G）、良好（A）前两行，第72页续列良好（A）、一般（M）、较差（P）后三行，五行齐全；与旧版表1五档逐行一致。两版均写作4.00、3.50，未见4/3.5简写差异。两侧判定文字和评级字母未变，仅表号、条款号及标题措辞调整。此前“后续档位未提供”应解除。本次仅核顶压表，不涉及气帘、侧翻或鞭打。",
+    "classification": "editorial",
+    "unresolved": [],
+    "resolved_issues": [
+      {
+        "issue": "2026版表4-40仅见G/A档，后续档位未提供，需核对。",
+        "explanation": "该缺口不成立：第71页表4-40列出表头、优秀（G）和良好（A）前两行，第72页续列良好（A）、一般（M）、较差（P）后三行，结构化表格标记完整，正文连续文本亦显示五行齐全。因此此前“后续档位未提供”的表述应解除。",
+        "evidence": [
+          {
+            "source_id": "logical-table-8bc9face9040e25d7d",
+            "quote": "4.00＞SWR≥3.50 | -- | 良好（A）\n3.50＞SWR≥3.00 | -- | 一般（M）\nSWR <3.00 | -- | 较差（P）"
+          },
+          {
+            "source_id": "s66",
+            "quote": "表 4-40 车顶强度评价要求\n载荷-质量比（SWR）（第一侧）          载荷-质量比（SWR）（第二侧）                    评级\nSWR≥4.00           SWR≥3.00                 优秀（G）\nSWR≥4.00          SWR <3.00                良好（A）\n4.00＞SWR≥3.50             --                      良好（A）\n3.50＞SWR≥3.00             --                      一般（M）\nSWR <3.00               --                      较差（P）"
+          }
+        ]
+      }
+    ],
+    "source_digest": "909fc7814feca5048cf9f0f85a615f62b2c82dffac0020a8ce84900bd6d033ec"
+  },
+  "tests": {
+    "full_suite": 97,
+    "result": "pass",
+    "frontend_build": "pass",
+    "browser": "顶压自动选项、手动条款范围、实际草稿下载均验证",
+    "cache_contract": "提示变化或语义输入变化使对应阶段重算；仅缓存命中标志变化复用已验证结果；无效缓存引用重新核验。"
+  },
+  "data_preservation": {
+    "original_tasks_unchanged": 18,
+    "total_tasks": 19,
+    "documents": 77,
+    "document_issues": [],
+    "new_task_review_actions": 0
+  },
+  "ppt_reference": {
+    "preferences_sha256": "0e139ba283209126b48c6026b34c2032ce13421636baede21ec1296e75d8f4d4",
+    "example_sha256": "3bd90599e0c061c83569dae2decc45119c83e64b859950a811a6914b11cdd3a5"
+  },
+  "ppt": {
+    "version": 2,
+    "layouts": 10,
+    "export_slides": 19,
+    "export_main_slides": 7,
+    "export_appendix_slides": 12,
+    "selected_example_conclusions": [
+      "c7",
+      "c8",
+      "c9"
+    ],
+    "template_sha256": "df5769507c62b8d2650251e4bc953bd5746488a04e43f6ac07eb9c499fa90587",
+    "export_sha256": "d2ff21054831b76b468c6c30409140d2dcc7366b75ebcd7daa205649434c88be",
+    "package": "pass",
+    "layout_findings": 0,
+    "artifact_import": "pass",
+    "native_parameter_table": "模板第6页为原生表格",
+    "source_images": "导出第5、11页包含71—72页真实表格分段；备注记录页码和裁切坐标",
+    "verification_boundary": "Artifact Tool 渲染并逐页检查；包、字体和版式结构检查通过，不等于 PowerPoint 原生执行测试。"
+  }
+}
